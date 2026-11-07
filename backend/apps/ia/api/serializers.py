@@ -4,6 +4,7 @@ import json
 from django.conf import settings
 from rest_framework import serializers
 
+from apps.cenario.domain.sinais import filtrar as filtrar_sinais
 from apps.ia.domain.tarefas import TAREFAS
 from apps.ia.models import Job
 
@@ -138,6 +139,12 @@ class RespostaAnteriorSerializer(serializers.Serializer):
     respostas = _lista(_texto(200), 10, allow_empty=True)
     outro = _texto(300, required=False, allow_blank=True)
     naoSei = serializers.BooleanField(required=False, default=False)
+    # Sinais das opções escolhidas: dizem que tema a resposta fechou, mesmo que a pergunta tenha outras palavras.
+    sinais = _lista(_texto(40), 10, allow_empty=True, required=False, default=list)
+
+    def validate_sinais(self, valor):
+        # Só códigos do catálogo: texto livre iria ao modelo, ao hash de reaproveitamento e a `Job.entrada`.
+        return filtrar_sinais(valor)
 
 
 class EntradaEntrevistaSerializer(serializers.Serializer):
@@ -145,6 +152,9 @@ class EntradaEntrevistaSerializer(serializers.Serializer):
     respostas = _lista(RespostaAnteriorSerializer(), MAX_RESPOSTAS_ENTREVISTA, allow_empty=True, required=False,
                        default=list)
     rodada = serializers.IntegerField(min_value=1)
+    # Ausentes = modo de opções, como antes (a entrada e o hash de reaproveitamento não mudam para quem não manda).
+    modo = serializers.ChoiceField(choices=['OPCOES', 'CHAT'], required=False)
+    leituraFinal = serializers.BooleanField(required=False)
 
     def validate_rodada(self, valor):
         maxima = settings.IA_ENTREVISTA_MAX_RODADAS
@@ -153,8 +163,19 @@ class EntradaEntrevistaSerializer(serializers.Serializer):
         return valor
 
     def validate(self, dados):
+        maxima = settings.IA_ENTREVISTA_MAX_RODADAS
+        if dados.get('leituraFinal'):
+            # Leitura das respostas livres da última rodada: só no modo conversa, só depois da última rodada e só se
+            # houver texto livre a ler. O domínio nunca devolve pergunta nela, e o job conta no mesmo limite de
+            # rodadas + 1 da demanda (`services/jobs.py`): não serve para ganhar rodada.
+            if dados.get('modo') != 'CHAT':
+                raise serializers.ValidationError({'leituraFinal': ['A leitura final só existe no modo conversa.']})
+            if dados['rodada'] != maxima:
+                raise serializers.ValidationError({'leituraFinal': [f'A leitura final vem depois da rodada {maxima}.']})
+            if not any((r.get('outro') or '').strip() for r in dados.get('respostas') or ()):
+                raise serializers.ValidationError({'leituraFinal': ['Não há resposta escrita para ler.']})
         # A IA precisa saber se esta é a última rodada; o valor vem do servidor, nunca do navegador.
-        return {**dados, 'rodadaMaxima': settings.IA_ENTREVISTA_MAX_RODADAS}
+        return {**dados, 'rodadaMaxima': maxima}
 
 
 ENTRADA_POR_TAREFA = {

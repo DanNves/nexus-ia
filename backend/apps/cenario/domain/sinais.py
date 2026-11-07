@@ -70,6 +70,24 @@ CATALOGO: dict[str, tuple[str, dict[str, int]]] = {
 
 CODIGOS: tuple[str, ...] = tuple(CATALOGO)
 
+# Assunto que cada sinal responde. Os nomes dos temas são os ids das perguntas do roteiro padrão (`BANCO` em
+# `frontend/src/app/core/api/mock-ia.ts`), para o roteiro e a IA falarem do mesmo assunto. Com um tema resolvido
+# (pelo texto da demanda ou por uma resposta), não se pergunta de novo sobre ele. `USO_CAMERA` e `AVISO_NO_CELULAR`
+# ficam sem tema de propósito: não têm pergunta própria no roteiro e não encerram assunto nenhum.
+# Mudou a lista de temas? Crie nova versão do prompt `entrevista` (o texto lista os temas; um teste confere).
+TEMAS: dict[str, tuple[str, ...]] = {
+    'usuarios': ('USO_INDIVIDUAL', 'EQUIPE_INTERNA', 'PUBLICO_EXTERNO', 'SEM_OPERADOR'),
+    'onde': ('USO_COMPUTADOR', 'USO_CELULAR', 'USO_MULTIPLATAFORMA', 'USO_EM_CAMPO'),
+    'internet': ('PRECISA_OFFLINE', 'INTERNET_INSTAVEL', 'INTERNET_DISPONIVEL'),
+    'perifericos': ('PERIFERICOS_LOCAIS', 'SEM_PERIFERICOS'),
+    'localizacao': ('LOCALIZACAO',),
+    'frequencia': ('USO_CONTINUO', 'EXECUCAO_AGENDADA', 'EXECUCAO_PERIODICA', 'SOB_DEMANDA'),
+    'resultado': ('RESULTADO_EMAIL', 'RESULTADO_ARQUIVO', 'RESULTADO_OUTRO_SISTEMA'),
+    'integracao': ('INTEGRA_SISTEMA',),
+    'volume': ('POUCOS_USUARIOS', 'DEZENAS_USUARIOS', 'MUITOS_USUARIOS'),
+}
+_TEMA_DO_SINAL: dict[str, str] = {codigo: tema for tema, codigos in TEMAS.items() for codigo in codigos}
+
 
 def eh_sinal(codigo) -> bool:
     return isinstance(codigo, str) and codigo in CATALOGO
@@ -77,6 +95,10 @@ def eh_sinal(codigo) -> bool:
 
 def descricao(codigo: str) -> str:
     return CATALOGO[codigo][0]
+
+
+def tema_do_sinal(codigo: str) -> str | None:
+    return _TEMA_DO_SINAL.get(codigo)
 
 
 def filtrar(sinais) -> list[str]:

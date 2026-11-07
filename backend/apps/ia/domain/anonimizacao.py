@@ -12,7 +12,10 @@ from dataclasses import dataclass, field
 
 # Ordem importa: CNPJ (14 dígitos) antes de CPF (11) e CPF antes de telefone.
 _PADROES: tuple[tuple[str, re.Pattern], ...] = (
-    ('EMAIL', re.compile(r'[\w.+-]+@[\w-]+(?:\.[\w-]+)+')),
+    # Tamanhos limitados (64 antes do @, 63 por parte do domínio: os limites usuais de e-mail) e sem começar no meio de
+    # uma sequência: a versão sem limites era quadrática, 2 a 3 s com 20 mil caracteres sem separador, com o GIL preso.
+    # Texto com mais de 64 caracteres antes do @ não é reconhecido como e-mail.
+    ('EMAIL', re.compile(r'(?<![\w.+-])[\w.+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63}){1,8}')),
     ('CNPJ', re.compile(r'(?<!\d)\d{2}\.?\d{3}\.?\d{3}/?\d{4}-?\d{2}(?!\d)')),
     ('CPF', re.compile(r'(?<!\d)\d{3}\.?\d{3}\.?\d{3}-?\d{2}(?!\d)')),
     ('TELEFONE', re.compile(
@@ -24,6 +27,7 @@ _PADROES: tuple[tuple[str, re.Pattern], ...] = (
 )
 _MARCADOR = re.compile(r'\[(?:EMAIL|CNPJ|CPF|TELEFONE|PESSOA)_\d+\]')
 _TAMANHO_MINIMO_NOME = 3
+MASCARA = '[dado pessoal]'
 
 
 @dataclass
@@ -106,6 +110,25 @@ def restaurar(dado, mapa: dict[str, str]):
     if isinstance(dado, list):
         return [restaurar(item, mapa) for item in dado]
     return dado
+
+
+def mascarar(texto: str, valores) -> str:
+    """Troca por `MASCARA` os dados pessoais de `valores` (os originais do `mapa`), para texto que será exibido.
+
+    Diferente de `restaurar`, não tem volta. Sem diferenciar maiúsculas: o mapa guarda só a primeira grafia de cada valor.
+    Cada palavra de um valor composto também sai: citação cortada pode ter ficado com "Costa" de "Marina Costa".
+    """
+    partes: set[str] = set()
+    for valor in valores:
+        palavras = valor.split()
+        partes.add(' '.join(palavras))
+        if len(palavras) > 1:
+            partes.update(p for p in palavras if len(p) >= _TAMANHO_MINIMO_NOME)
+    partes.discard('')
+    if not partes or not texto:
+        return texto
+    corpo = '|'.join(re.escape(p).replace(r'\ ', r'\s+') for p in sorted(partes, key=len, reverse=True))
+    return re.sub(rf'(?<!\w)(?:{corpo})(?!\w)', MASCARA, texto, flags=re.IGNORECASE)
 
 
 def dados_pessoais_em(texto: str) -> list[tuple[str, str]]:
