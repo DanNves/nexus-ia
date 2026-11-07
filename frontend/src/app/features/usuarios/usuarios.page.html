@@ -1,11 +1,7 @@
-<div class="pagina">
-  <header class="pagina-topo">
-    <div>
-      <h1>Usuários</h1>
-      <p class="mudo">Quem acessa o NEXUS e o que cada pessoa pode fazer. Solicitantes veem só os próprios pedidos; a equipe avalia e valida; administradores também gerenciam esta lista.</p>
-    </div>
-    <button type="button" class="btn btn-primario" (click)="abrirNovo()"><nx-icon name="plus" [size]="16" /> Novo usuário</button>
-  </header>
+<div class="aba-topo">
+  <p class="mudo">Quem acessa o NEXUS e o que cada pessoa pode fazer. Solicitantes veem só os próprios pedidos; a equipe avalia e valida; líderes vinculam devs às demandas; administradores cuidam desta área.</p>
+  <button type="button" class="btn btn-primario" (click)="abrirNovo()"><nx-icon name="plus" [size]="16" /> Novo usuário</button>
+</div>
 
   @if (erroCarga()) {
     <nx-vazio icone="alert" titulo="Não foi possível carregar os usuários" [texto]="erroCarga()">
@@ -52,6 +48,7 @@
                 <td>
                   <span class="acesso">
                     <nx-badge [tom]="u.perfil === 'EQUIPE' ? 'roxo' : 'azul'">{{ u.perfil === 'EQUIPE' ? 'Equipe' : 'Solicitante' }}</nx-badge>
+                    @if (u.perfil === 'EQUIPE' && u.funcao) { <nx-badge [tom]="u.funcao === 'LIDER' ? 'verde' : 'cinza'">{{ rotuloFuncao(u.funcao) }}</nx-badge> }
                     @if (u.admin) { <nx-badge tom="laranja">Administrador</nx-badge> }
                     @if (!u.ativo) { <nx-badge>Inativo</nx-badge> }
                   </span>
@@ -67,10 +64,9 @@
     } @else {
       <nx-vazio icone="users" titulo="Ninguém encontrado" texto="Mude a busca ou o filtro." />
     }
-  } @else {
-    <div class="carregando" aria-busy="true"><span></span><span></span><span></span></div>
-  }
-</div>
+} @else {
+  <div class="carregando" aria-busy="true"><span></span><span></span><span></span></div>
+}
 
 <!-- Novo usuário -->
 <nx-dialog titulo="Novo usuário" [aberto]="novoAberto()" (fechou)="novoAberto.set(false)">
@@ -107,9 +103,21 @@
         </label>
       </div>
     </fieldset>
+    @if (novo.perfil === 'EQUIPE') {
+      <fieldset class="campo">
+        <legend>Função na equipe</legend>
+        <div class="segmentado" role="radiogroup" aria-label="Função na equipe">
+          @for (f of FUNCOES; track f.id) {
+            <label [class.marcada]="novo.funcao === f.id"><input type="radio" name="funcao" [value]="f.id" [(ngModel)]="novo.funcao" /> {{ f.rotulo }}</label>
+          }
+        </div>
+        <p class="mudo campo-ajuda">{{ FUNCOES[novo.funcao === 'LIDER' ? 1 : novo.funcao === 'DEV' ? 2 : 0].texto }}</p>
+      </fieldset>
+    }
+    <nx-erro-campo [mensagens]="erros()['funcao']" />
     <label class="checar" [class.desabilitado]="novo.perfil !== 'EQUIPE'">
       <input type="checkbox" name="admin" [(ngModel)]="novo.admin" [disabled]="novo.perfil !== 'EQUIPE'" />
-      Administrador: também gerencia usuários
+      Administrador: também cuida da Administração
     </label>
     <nx-erro-campo [mensagens]="erros()['admin']" />
     <label class="campo"><span>Senha inicial</span>
@@ -149,13 +157,28 @@
           <label [class.marcada]="edicao.perfil === 'CLIENTE'"><input type="radio" name="perfil" value="CLIENTE" [ngModel]="edicao.perfil" (ngModelChange)="perfilEdicao($event)" /> Solicitante</label>
           <label [class.marcada]="edicao.perfil === 'EQUIPE'"><input type="radio" name="perfil" value="EQUIPE" [ngModel]="edicao.perfil" (ngModelChange)="perfilEdicao($event)" /> Equipe</label>
         </div>
+        <nx-erro-campo [mensagens]="erros()['perfil']" />
+        @if (edicao.perfil === 'EQUIPE') {
+          <div class="campo">
+            <span class="campo-rotulo" id="edicao-funcao">Função na equipe</span>
+            <div class="segmentado" role="radiogroup" aria-labelledby="edicao-funcao">
+              @for (f of FUNCOES; track f.id) {
+                <label [class.marcada]="edicao.funcao === f.id"><input type="radio" name="funcao" [value]="f.id" [(ngModel)]="edicao.funcao" /> {{ f.rotulo }}</label>
+              }
+            </div>
+            <p class="mudo campo-ajuda">{{ FUNCOES[edicao.funcao === 'LIDER' ? 1 : edicao.funcao === 'DEV' ? 2 : 0].texto }}</p>
+          </div>
+        }
+        <!-- Fora do @if: o erro pode vir ao passar a solicitante (pessoa em equipe ativa). -->
+        <nx-erro-campo [mensagens]="erros()['funcao']" />
         <label class="checar" [class.desabilitado]="edicao.perfil !== 'EQUIPE'">
-          <input type="checkbox" name="admin" [(ngModel)]="edicao.admin" [disabled]="edicao.perfil !== 'EQUIPE' || souEu()" /> Administrador: também gerencia usuários
+          <input type="checkbox" name="admin" [(ngModel)]="edicao.admin" [disabled]="edicao.perfil !== 'EQUIPE' || souEu()" /> Administrador: também cuida da Administração
         </label>
+        <nx-erro-campo [mensagens]="erros()['admin']" />
         <label class="checar">
           <input type="checkbox" name="ativo" [(ngModel)]="edicao.ativo" [disabled]="souEu()" /> Conta ativa (desmarque para bloquear o acesso)
         </label>
-        <nx-erro-campo [mensagens]="erros()['admin']" />
+        <nx-erro-campo [mensagens]="erros()['ativo']" />
       </fieldset>
 
       <div class="form-acoes">

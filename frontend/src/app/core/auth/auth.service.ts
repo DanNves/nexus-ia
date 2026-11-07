@@ -6,9 +6,10 @@ import { HttpClient } from '@angular/common/http';
 import { Injectable, computed, inject, signal } from '@angular/core';
 import { Router } from '@angular/router';
 import { Observable, catchError, finalize, firstValueFrom, map, of, shareReplay, tap } from 'rxjs';
-import { Perfil } from '../api/models';
+import { Funcao, Perfil } from '../api/models';
 
-export interface Usuario { id: string; usuario: string; nome: string; email: string; organizacao: string; perfil: Perfil; admin: boolean }
+/** `funcao` vem do Django (entrar, renovar, /me); ausente em respostas antigas conta como sem função. */
+export interface Usuario { id: string; usuario: string; nome: string; email: string; organizacao: string; perfil: Perfil; funcao?: Funcao; admin: boolean }
 export interface DadosRegistro { nome: string; usuario: string; email: string; organizacao?: string; senha: string; confirmacao: string }
 export interface Sessao { access: string; usuario: Usuario }
 

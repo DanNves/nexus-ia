@@ -1,5 +1,6 @@
 // Backend HÍBRIDO. Intercepta /api/v1/* e responde o domínio (demandas, chamados...) como o Django responderia.
-// Passam direto para o Django real (proxy do ng serve): /auth/*, /me, /ia/*, /usuarios* e /jobs/:id de jobs reais.
+// Passam direto para o Django real (proxy do ng serve): /auth/*, /me, /ia/*, /usuarios*, /equipes*, /devs, /metodologias*
+// e /jobs/:id de jobs reais. O vínculo de devs à demanda e o planejamento conferem devs e metodologias no Django.
 // Requisitos, sugestão de suporte e as rodadas da entrevista usam a IA real: o mock monta a entrada, cria o job no
 // Django (POST /ia/jobs) e aplica o resultado no "banco" local quando o polling recebe CONCLUIDO.
 // A entrevista cai no roteiro padrão (mock-ia.ts, BANCO) quando a IA falha ou a cota acaba (mock-entrevista.ts).
@@ -9,7 +10,7 @@ import { HttpErrorResponse, HttpEvent, HttpHandlerFn, HttpInterceptorFn, HttpReq
 import { inject } from '@angular/core';
 import { Observable, catchError, defaultIfEmpty, delay, dematerialize, filter, forkJoin, isObservable, map, materialize, of, switchMap, throwError } from 'rxjs';
 import {
-  Atividade, Chamado, Conhecimento, Demanda, EstadoAtividade, Evento, FilaResumo, Indicadores, ItemHistorico, Job, Notificacao, Pendencia, Perfil, Pessoa, Prioridade,
+  Atividade, Chamado, Conhecimento, Demanda, Dev, Equipe, EstadoAtividade, Funcao, Metodologia, Evento, FilaResumo, Indicadores, ItemHistorico, Job, Notificacao, Pendencia, Perfil, Pessoa, Prioridade,
   Requisito, ResultadoBusca, RespostaRodada, Solucao, StatusIa, TipoEvento, VisaoGeral,
 } from './models';
 import { MockDb, NotificacaoMock, OBSERVADORES_SEED, VERSAO_SEED, criarSeed } from './mock-seed';
@@ -180,6 +181,15 @@ function criarJobIa(ctx: Ctx, tarefa: TarefaIa, alvoTipo: 'demanda' | 'chamado',
   );
 }
 
+/** GET numa rota real do Django com o Bearer da requisição original (devs, equipes, metodologias). */
+function lerDoDjango<T>(ctx: Ctx, caminho: string): Observable<T> {
+  const req = new HttpRequest('GET', `${PREFIXO}${caminho}`, { headers: ctx.req.headers, withCredentials: ctx.req.withCredentials });
+  return ctx.next(req).pipe(
+    filter((ev): ev is HttpResponse<T> => ev instanceof HttpResponse),
+    map((res) => res.body as T),
+  );
+}
+
 interface ResultadoRequisitos { requisitos?: { tipo?: unknown; titulo?: unknown; descricao?: unknown }[] }
 interface ResultadoSugestao {
   categoria?: unknown; causa?: unknown; procedimento?: unknown; confianca?: unknown;
@@ -278,6 +288,10 @@ function aplicarSugestao(chamadoId: string, r: ResultadoSugestao | undefined, mo
 interface Ctx {
   perfil: Perfil;
   userId: string;
+  /** Id da conta no Django (igual ao das rotas reais /devs e /equipes); `userId` é o id da pessoa nos registros. */
+  contaId: string;
+  admin: boolean;
+  funcao: Funcao;
   nome: string;
   /** E-mail da conta (minúsculo): vincula a pessoa às soluções em que foi colocada como observadora. */
   email: string;
@@ -347,7 +361,7 @@ const REGRAS: { [K in TipoAlvo]: (ctx: Ctx, r: Alvos[K]) => boolean } = {
   // Atividades são o quadro interno da equipe.
   atividade: (ctx) => ehEquipe(ctx),
   pessoa: (ctx, p) => ehEquipe(ctx) || p.id === ctx.userId || (p.perfil === 'EQUIPE' && equipeEnvolvida(ctx).has(p.id)),
-  notificacao: (ctx, n) => !!n.para.perfis?.includes(ctx.perfil) || !!n.para.usuarios?.includes(ctx.userId)
+  notificacao: (ctx, n) => !!n.para.perfis?.includes(ctx.perfil) || !!n.para.usuarios?.includes(ctx.userId) || !!n.para.usuarios?.includes(ctx.contaId)
     || (!!ctx.email && !!n.para.emails?.includes(ctx.email)),
   job: (ctx, j) => ehDono(ctx, j.donoId),
 };
@@ -590,12 +604,18 @@ function indicadores(demandas: Demanda[], chamados: Chamado[]): Indicadores {
 rota('GET', '/demandas', (ctx, _p, _b, q) => {
   const busca = (q.get('q') ?? '').toLowerCase();
   const estado = q.get('estado');
-  return {
-    body: demandasVisiveis(ctx)
-      .filter((d) => !busca || `${d.codigo} ${d.nome} ${d.descricao}`.toLowerCase().includes(busca))
-      .filter((d) => !estado || d.estado === estado)
-      .sort((a, b) => b.atualizadaEm.localeCompare(a.atualizadaEm)),
-  };
+  const lista = () => demandasVisiveis(ctx)
+    .filter((d) => !busca || `${d.codigo} ${d.nome} ${d.descricao}`.toLowerCase().includes(busca))
+    .filter((d) => !estado || d.estado === estado)
+    .sort((a, b) => b.atualizadaEm.localeCompare(a.atualizadaEm));
+  if (q.get('vinculadas') !== '1') return { body: lista() };
+  // "Vinculadas a mim": o dev vê as demandas em que foi vinculado; o líder, as que têm devs das equipes ativas que lidera.
+  if (!ehEquipe(ctx) || !ctx.funcao) return { body: [] };
+  if (ctx.funcao === 'DEV') return { body: lista().filter((d) => (d.devs ?? []).some((x) => x.id === ctx.contaId)) };
+  return lerDoDjango<Equipe[]>(ctx, '/equipes').pipe(map((equipes) => {
+    const meus = new Set(equipes.filter((e) => e.ativa && e.lideres.some((l) => l.id === ctx.contaId)).flatMap((e) => e.devs.map((x) => x.id)));
+    return { body: lista().filter((d) => (d.devs ?? []).some((x) => meus.has(x.id))) };
+  }));
 });
 
 rota('GET', '/demandas/:id', (ctx, [id]) => {
@@ -1029,14 +1049,23 @@ rota('POST', '/demandas/:id/reuniao', (ctx, [id], b) => {
   return { body: d };
 });
 
+// A metodologia é conferida contra as ATIVAS do Django (GET /metodologias), cadastradas na Administração.
 rota('POST', '/demandas/:id/planejamento', (ctx, [id], b) => {
   exigirEquipe(ctx);
+  demanda(ctx, id);
+  return lerDoDjango<Metodologia[]>(ctx, '/metodologias').pipe(map((ativas) => planejar(ctx, id, b, ativas)));
+});
+
+function planejar(ctx: Ctx, id: string, b: Record<string, unknown>, ativas: Metodologia[]): Resposta {
   const d = demanda(ctx, id);
-  const metodologia = texto(b['metodologia']);
+  const pedida = texto(b['metodologia']);
+  // Guarda o nome como está cadastrado (o nome é único sem diferenciar maiúsculas).
+  const metodologia = ativas.find((m) => m.ativa !== false && m.nome.toLowerCase() === pedida.toLowerCase())?.nome ?? '';
   const inicio = texto(b['inicio']);
   const previsao = texto(b['previsao']);
   const erros: Record<string, string[]> = {};
-  exigir(['Scrum', 'Kanban', 'Cascata'].includes(metodologia), 'metodologia', 'Escolha a metodologia.', erros);
+  exigir(pedida, 'metodologia', 'Escolha a metodologia.', erros);
+  exigir(!pedida || metodologia, 'metodologia', 'Esta metodologia não está disponível. Escolha uma da lista.', erros);
   exigir(inicio && !isNaN(Date.parse(inicio)), 'inicio', 'Informe a data de início.', erros);
   exigir(previsao && !isNaN(Date.parse(previsao)), 'previsao', 'Informe a previsão de entrega.', erros);
   exigir(!inicio || !previsao || Date.parse(previsao) > Date.parse(inicio), 'previsao', 'A entrega deve ser depois do início.', erros);
@@ -1050,7 +1079,46 @@ rota('POST', '/demandas/:id/planejamento', (ctx, [id], b) => {
   notificar(`A equipe definiu como e quando "${d.nome}" será feita (${metodologia}).`, `/demandas/${d.id}/solicitacao`, { usuarios: [d.solicitanteId] });
   salvar();
   return { body: d };
+}
+
+// ---------- Desenvolvedores vinculados (pedido do autor, 2026-11-06; contrato em claude/front/contratos.md) ----------
+// Só administrador ou líder, na visão da equipe, depois da solicitação e fora de INVIAVEL. A lista substitui a anterior
+// (vazia remove todos). Os ids são conferidos contra GET /devs real (ativos com função Dev).
+
+const LIMITE_DEVS = 200;
+
+rota('PUT', '/demandas/:id/devs', (ctx, [id], b) => {
+  exigirEquipe(ctx);
+  if (!ctx.admin && ctx.funcao !== 'LIDER') throw new ApiErro(403, 'Somente o administrador ou um líder de equipe vincula devs.');
+  const d = demanda(ctx, id);
+  if (!d.solicitacao) throw new ApiErro(400, 'Os devs são vinculados depois que o solicitante envia a solicitação.');
+  if (d.estado === 'INVIAVEL') throw new ApiErro(400, 'Esta demanda foi marcada como inviável.');
+  const bruto = b['devIds'];
+  if (!Array.isArray(bruto) || bruto.some((x) => typeof x !== 'string' || !x)) throw new ApiErro(400, 'Revise os campos destacados.', { devIds: ['Envie a lista de devs.'] });
+  const ids = [...new Set(bruto as string[])];
+  if (ids.length > LIMITE_DEVS) throw new ApiErro(400, 'Revise os campos destacados.', { devIds: [`Use no máximo ${LIMITE_DEVS} devs.`] });
+  return lerDoDjango<Dev[]>(ctx, '/devs').pipe(map((devs) => vincularDevs(ctx, id, ids, devs)));
 });
+
+function vincularDevs(ctx: Ctx, id: string, ids: string[], devs: Dev[]): Resposta {
+  const d = demanda(ctx, id);
+  if (ids.some((x) => !devs.some((v) => v.id === x))) {
+    throw new ApiErro(400, 'Revise os campos destacados.', { devIds: ['Escolha só pessoas ativas com a função Dev.'] });
+  }
+  const antes = d.devs ?? [];
+  const depois = ids.map((x) => { const v = devs.find((y) => y.id === x)!; return { id: v.id, nome: v.nome }; })
+    .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+  const entraram = depois.filter((x) => !antes.some((y) => y.id === x.id));
+  const sairam = antes.filter((x) => !depois.some((y) => y.id === x.id));
+  if (!entraram.length && !sairam.length) return { body: d };
+  d.devs = depois;
+  const nomes = (l: { nome: string }[]) => l.map((x) => x.nome).join(', ');
+  const partes = [entraram.length && `vinculou ${nomes(entraram)}`, sairam.length && `retirou ${nomes(sairam)}`].filter(Boolean).join(' e ');
+  registrar(d, ctx, `Desenvolvedores: ${partes}.`);
+  if (entraram.length) notificar(`${ctx.nome} vinculou você à demanda "${d.nome}".`, `/demandas/${d.id}/solicitacao`, { usuarios: entraram.map((x) => x.id) });
+  salvar();
+  return { body: d };
+}
 
 // IA real: o resultado é aplicado em aplicarResultadoIa() quando o polling recebe CONCLUIDO.
 rota('POST', '/demandas/:id/requisitos/gerar', (ctx, [id]) => {
@@ -1388,7 +1456,7 @@ rota('GET', '/busca', (ctx, _p, _b, q) => {
 // ---------- Interceptor ----------
 
 const PREFIXO = '/api/v1';
-const DIRETO_PARA_DJANGO = [/^\/auth\//, /^\/me$/, /^\/ia\//, /^\/usuarios(\/|$)/];
+const DIRETO_PARA_DJANGO = [/^\/auth\//, /^\/me$/, /^\/ia\//, /^\/usuarios(\/|$)/, /^\/equipes(\/|$)/, /^\/devs$/, /^\/metodologias(\/|$)/];
 const ROTA_JOB = /^\/jobs\/([^/]+)$/;
 
 export const mockBackendInterceptor: HttpInterceptorFn = (req, next) => {
@@ -1400,7 +1468,10 @@ export const mockBackendInterceptor: HttpInterceptorFn = (req, next) => {
   if (!usuario) return erroHttp(new ApiErro(401, 'Sua sessão expirou. Entre novamente.'), req.url);
   const userId = sincronizarPessoa(usuario);
   // Responde pela VISÃO ativa (equipe vendo como cliente recebe exatamente o que um cliente receberia).
-  const ctx: Ctx = { perfil: inject(SessionService).perfil(), userId, nome: usuario.nome, email: usuario.email.trim().toLowerCase(), req, next };
+  const ctx: Ctx = {
+    perfil: inject(SessionService).perfil(), userId, contaId: usuario.id, admin: usuario.perfil === 'EQUIPE' && usuario.admin,
+    funcao: usuario.perfil === 'EQUIPE' ? (usuario.funcao ?? '') : '', nome: usuario.nome, email: usuario.email.trim().toLowerCase(), req, next,
+  };
 
   // Job real (não criado por este mock): consulta no Django e aplica o resultado pendente antes de responder.
   const job = ROTA_JOB.exec(caminho);

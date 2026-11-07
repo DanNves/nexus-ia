@@ -10,7 +10,7 @@ export const autenticadoGuard: CanActivateFn = (_rota, estado) => {
   return inject(Router).createUrlTree(['/entrar'], { queryParams: voltar });
 };
 
-/** Gestão de usuários: só administrador, na visão da equipe. Os demais voltam para a visão geral. */
+/** Administração (usuários, equipes, metodologias): só administrador, na visão da equipe. Os demais voltam para a visão geral. */
 export const adminGuard: CanActivateFn = () => {
   const sessao = inject(SessionService);
   return sessao.ehAdmin() && sessao.ehEquipe() ? true : inject(Router).createUrlTree(['/visao-geral']);

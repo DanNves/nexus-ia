@@ -2,6 +2,7 @@
 import { ChangeDetectionStrategy, Component, ElementRef, effect, input, output, viewChild } from '@angular/core';
 import { Tom } from '../labels';
 import { NxIconComponent } from '../icon.component';
+import { MultisselecaoComponent } from './multisselecao.component';
 
 @Component({
   selector: 'nx-badge',
@@ -114,4 +115,4 @@ export class PrototipoFrameComponent {
   }
 }
 
-export const UI = [BadgeComponent, AvatarComponent, DialogComponent, VazioComponent, ErroCampoComponent, PrototipoFrameComponent, NxIconComponent] as const;
+export const UI = [BadgeComponent, AvatarComponent, DialogComponent, VazioComponent, ErroCampoComponent, PrototipoFrameComponent, MultisselecaoComponent, NxIconComponent] as const;

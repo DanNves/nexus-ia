@@ -1,0 +1,62 @@
+<div class="aba-topo">
+  <p class="mudo">As metodologias que a equipe pode escolher ao definir como e quando uma demanda será feita. Desativada, a metodologia sai da escolha e continua nas demandas que já a usam.</p>
+  <button type="button" class="btn btn-primario" (click)="abrirNova()"><nx-icon name="plus" [size]="16" /> Nova metodologia</button>
+</div>
+
+@if (erroCarga()) {
+  <nx-vazio icone="alert" titulo="Não foi possível carregar as metodologias" [texto]="erroCarga()">
+    <button type="button" class="btn btn-primario" (click)="carregar()"><nx-icon name="refresh" [size]="16" /> Tentar de novo</button>
+  </nx-vazio>
+} @else if (metodologias(); as todas) {
+  @if (todas.length) {
+    <div class="filtros" role="group" aria-label="Filtrar metodologias">
+      @for (f of FILTROS; track f.id) {
+        <button type="button" class="filtro" [class.ativo]="filtro() === f.id" [attr.aria-pressed]="filtro() === f.id" (click)="filtro.set(f.id)">{{ f.rotulo }} <span class="mudo">{{ contagem(f.id) }}</span></button>
+      }
+    </div>
+    @if (filtradas().length) {
+      <ul class="lista">
+        @for (m of filtradas(); track m.id) {
+          <li>
+            <div class="lista-item" [class.inativo]="!m.ativa">
+              <span class="lista-texto">
+                <strong>{{ m.nome }}</strong>
+                <span class="mudo">{{ m.descricao || 'Sem descrição' }}</span>
+              </span>
+              @if (!m.ativa) { <nx-badge>Desativada</nx-badge> }
+              <button type="button" class="btn btn-secundario btn-p" (click)="abrirEdicao(m)" [attr.aria-label]="'Editar ' + m.nome">Editar</button>
+            </div>
+          </li>
+        }
+      </ul>
+    } @else {
+      <nx-vazio icone="list" titulo="Nenhuma metodologia aqui" texto="Mude o filtro." />
+    }
+  } @else {
+    <nx-vazio icone="list" titulo="Nenhuma metodologia cadastrada" texto="Cadastre a primeira para a equipe poder planejar as demandas.">
+      <button type="button" class="btn btn-primario" (click)="abrirNova()"><nx-icon name="plus" [size]="16" /> Nova metodologia</button>
+    </nx-vazio>
+  }
+} @else {
+  <div class="carregando" aria-busy="true"><span></span><span></span><span></span></div>
+}
+
+<nx-dialog [titulo]="editando() ? editando()!.nome : 'Nova metodologia'" [aberto]="aberto()" (fechou)="fechar()">
+  <form class="form" (ngSubmit)="salvar()" novalidate autocomplete="off">
+    <label class="campo"><span>Nome</span>
+      <input class="input" name="nome" [(ngModel)]="form.nome" (ngModelChange)="limparErro('nome')" maxlength="120" placeholder="ex.: Scrumban" [class.invalido]="erros()['nome']" />
+      <nx-erro-campo [mensagens]="erros()['nome']" />
+    </label>
+    <label class="campo"><span>Descrição <span class="mudo">(opcional)</span></span>
+      <textarea class="input" rows="3" name="descricao" [(ngModel)]="form.descricao" (ngModelChange)="limparErro('descricao')" maxlength="500" placeholder="Como o trabalho é organizado, por exemplo: entregas a cada 2 semanas"></textarea>
+      <nx-erro-campo [mensagens]="erros()['descricao']" />
+    </label>
+    <div class="form-acoes">
+      @if (editando(); as m) {
+        <button type="button" class="btn btn-secundario acao-esquerda" [disabled]="salvando()" (click)="alternarAtiva(m)">{{ m.ativa ? 'Desativar' : 'Reativar' }}</button>
+      }
+      <button type="button" class="btn btn-secundario" (click)="fechar()">Cancelar</button>
+      <button type="submit" class="btn btn-primario" [disabled]="salvando()">{{ salvando() ? 'Salvando…' : editando() ? 'Salvar' : 'Cadastrar' }}</button>
+    </div>
+  </form>
+</nx-dialog>

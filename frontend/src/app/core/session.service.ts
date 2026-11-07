@@ -51,16 +51,30 @@ export class SessionService {
   /** Só quem é da equipe alterna entre a visão de solicitante e a da equipe. */
   readonly podeAlternarVisao = computed(() => this.auth.usuario()?.perfil === 'EQUIPE');
 
-  /** Administrador (gerencia usuários). A tela de usuários aparece só na visão da equipe. */
+  /** Administrador (usuários, equipes e metodologias). A Administração aparece só na visão da equipe. */
   readonly ehAdmin = computed(() => {
     const u = this.auth.usuario();
     return !!u && u.perfil === 'EQUIPE' && u.admin;
   });
 
+  /** Função na equipe (`/me`): líder vincula devs às demandas; dev é vinculado. Solicitante não tem. */
+  readonly funcao = computed(() => {
+    const u = this.auth.usuario();
+    return u?.perfil === 'EQUIPE' ? (u.funcao ?? '') : '';
+  });
+  readonly ehLider = computed(() => this.funcao() === 'LIDER');
+  readonly ehDev = computed(() => this.funcao() === 'DEV');
+
+  /** Vincular devs a uma demanda: administrador ou líder, na visão da equipe (o servidor confere de novo). */
+  podeVincularDevs() {
+    return this.ehEquipe() && (this.ehAdmin() || this.ehLider());
+  }
+
   private readonly identificacao = computed(() => {
     const u = this.auth.usuario();
     if (!u) return { nome: '', papel: '' };
-    const papel = u.perfil === 'EQUIPE' ? (u.admin ? 'Administrador' : 'Equipe responsável') : `Solicitante${u.organizacao ? ' · ' + u.organizacao : ''}`;
+    const funcao = u.funcao === 'LIDER' ? ' · líder' : u.funcao === 'DEV' ? ' · desenvolvedor' : '';
+    const papel = u.perfil === 'EQUIPE' ? `${u.admin ? 'Administrador' : 'Equipe responsável'}${funcao}` : `Solicitante${u.organizacao ? ' · ' + u.organizacao : ''}`;
     return { nome: u.nome, papel };
   });
 

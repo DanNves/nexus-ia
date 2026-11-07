@@ -30,7 +30,8 @@ export class AppComponent {
   private rascunhos = inject(RascunhoService);
 
   // Itens conforme a visão ativa (docs/PERFIS.md): o solicitante vê os próprios pedidos; a equipe, o trabalho;
-  // o administrador, também Usuários. As rotas são as mesmas; só o rótulo muda (curto, para caber na navbar).
+  // o administrador, também Administração (usuários, equipes, metodologias). As rotas são as mesmas; só o rótulo muda
+  // (curto, para caber na navbar).
   readonly nav = computed(() => {
     const equipe = this.sessao.ehEquipe();
     const itens = [
@@ -40,7 +41,7 @@ export class AppComponent {
       { rotulo: 'Soluções', link: '/solucoes', icone: 'layers' },
       { rotulo: equipe ? 'Fila' : 'Chamados', link: '/fila', icone: 'queue' },
     ];
-    if (equipe && this.sessao.ehAdmin()) itens.push({ rotulo: 'Usuários', link: '/usuarios', icone: 'users' });
+    if (equipe && this.sessao.ehAdmin()) itens.push({ rotulo: 'Administração', link: '/administracao', icone: 'settings' });
     return itens;
   });
 

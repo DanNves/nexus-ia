@@ -8,7 +8,7 @@ import { UI } from '../../shared/ui/ui.components';
 import { AcessoLayoutComponent } from './acesso-layout.component';
 import { DESTINO_PADRAO, lerVoltar } from './destino';
 
-interface ContaDemo { usuario: string; papel: string; icone: string; tom: 'azul' | 'roxo' }
+interface ContaDemo { usuario: string; papel: string; icone: string; tom: 'azul' | 'roxo' | 'verde' | 'laranja' }
 
 @Component({
   selector: 'nx-entrar-page',
@@ -25,7 +25,10 @@ export class EntrarPage {
   readonly voltar = lerVoltar(inject(ActivatedRoute));
   readonly modoDev = isDevMode();
   readonly CONTAS_DEMO: ContaDemo[] = [
-    { usuario: 'EquipeAdmin', papel: 'Equipe responsável', icone: 'users', tom: 'roxo' },
+    // Contas criadas por `seed_demo` (docs/COMO_RODAR.md), todas com senha 123.
+    { usuario: 'Admin', papel: 'Administrador', icone: 'settings', tom: 'laranja' },
+    { usuario: 'EquipeAdmin', papel: 'Líder e administrador', icone: 'users', tom: 'roxo' },
+    { usuario: 'Dev', papel: 'Desenvolvedora', icone: 'monitor', tom: 'verde' },
     { usuario: 'Usuario', papel: 'Solicitante', icone: 'user', tom: 'azul' },
   ];
 

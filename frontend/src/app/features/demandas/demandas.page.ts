@@ -43,6 +43,10 @@ export class DemandasPage {
   readonly filtro = signal<Filtro>('todas');
   readonly busca = signal('');
   readonly visao = signal<'quadro' | 'lista'>('quadro');
+  /** "Vinculadas a mim": para dev (demandas em que foi vinculado) e líder (as que têm devs das equipes que lidera). */
+  readonly soVinculadas = signal(false);
+  readonly mostrarVinculadas = computed(() => this.sessao.ehEquipe() && (this.sessao.ehDev() || this.sessao.ehLider()));
+  readonly erroCarga = signal('');
 
   readonly FILTROS = FILTROS;
   readonly ESTADO_DEMANDA = ESTADO_DEMANDA;
@@ -87,11 +91,26 @@ export class DemandasPage {
   carregar() {
     this.demandas.set(null);
     this.atividades.set(null);
+    this.erroCarga.set('');
+    if (!this.mostrarVinculadas()) this.soVinculadas.set(false);
     const atividades$ = this.sessao.ehEquipe() ? this.api.atividades() : of<Atividade[]>([]);
-    forkJoin({ d: this.api.demandas(), a: atividades$, p: this.api.pessoas() }).subscribe(({ d, a, p }) => {
-      this.demandas.set(d);
-      this.atividades.set(a);
-      this.pessoas.set(p);
+    forkJoin({ d: this.api.demandas({ vinculadas: this.soVinculadas() }), a: atividades$, p: this.api.pessoas() }).subscribe({
+      next: ({ d, a, p }) => {
+        this.demandas.set(d);
+        this.atividades.set(a);
+        this.pessoas.set(p);
+      },
+      error: (e) => { this.demandas.set([]); this.atividades.set([]); this.erroCarga.set(lerErro(e).mensagem); },
+    });
+  }
+
+  alternarVinculadas() {
+    this.soVinculadas.update((v) => !v);
+    this.demandas.set(null);
+    this.erroCarga.set('');
+    this.api.demandas({ vinculadas: this.soVinculadas() }).subscribe({
+      next: (d) => this.demandas.set(d),
+      error: (e) => { this.demandas.set([]); this.erroCarga.set(lerErro(e).mensagem); },
     });
   }
 

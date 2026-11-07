@@ -16,7 +16,7 @@ const MENU_MOBILE = {
   dica: 'Nesta largura de tela, as abas ficam no botão de menu.',
 };
 
-export interface OpcoesTour { equipe: boolean; podeAlternarVisao: boolean; admin: boolean }
+export interface OpcoesTour { equipe: boolean; podeAlternarVisao: boolean; admin: boolean; funcao: '' | 'LIDER' | 'DEV' }
 
 function passosGlobais({ equipe, podeAlternarVisao, admin }: OpcoesTour): PassoTour[] {
   const passos: PassoTour[] = [
@@ -92,10 +92,10 @@ function passosGlobais({ equipe, podeAlternarVisao, admin }: OpcoesTour): PassoT
   }
   if (admin && equipe) {
     passos.splice(5, 0, {
-      id: 'usuarios',
-      seletor: '.nav a[href="/usuarios"]',
-      titulo: 'Usuários',
-      texto: 'Só para administradores: cadastre pessoas, defina quem é solicitante e quem é da equipe, desative contas e redefina senhas.',
+      id: 'administracao',
+      seletor: '.nav a[href="/administracao"]',
+      titulo: 'Administração',
+      texto: 'Só para administradores: cadastre pessoas e a função de cada uma na equipe (líder ou dev), monte as equipes com seus líderes e devs e mantenha as metodologias usadas no planejamento.',
       alternativa: MENU_MOBILE,
     });
   }
@@ -113,7 +113,7 @@ function passosGlobais({ equipe, podeAlternarVisao, admin }: OpcoesTour): PassoT
   return passos;
 }
 
-function passosListaDemandas(equipe: boolean): PassoTour[] {
+function passosListaDemandas(equipe: boolean, funcao: OpcoesTour['funcao']): PassoTour[] {
   const passos: PassoTour[] = [
     {
       id: 'aba-demandas',
@@ -133,7 +133,40 @@ function passosListaDemandas(equipe: boolean): PassoTour[] {
       texto: 'As tarefas da equipe para entregar as demandas, em quadro (por situação) ou em lista.',
     });
   }
+  if (equipe && funcao) {
+    passos.push({
+      id: 'vinculadas',
+      seletor: '[data-tour="vinculadas"]',
+      titulo: 'Vinculadas a mim',
+      texto: funcao === 'LIDER'
+        ? 'Mostra só as demandas que têm devs das equipes que você lidera. Clique de novo para ver todas.'
+        : 'Mostra só as demandas em que um líder vinculou você para desenvolver. Clique de novo para ver todas.',
+    });
+  }
   return passos;
+}
+
+function passosAdministracao(): PassoTour[] {
+  return [
+    {
+      id: 'admin-usuarios',
+      seletor: '[data-tour="admin-usuarios"]',
+      titulo: 'Usuários',
+      texto: 'Quem acessa o NEXUS. Defina se a pessoa é solicitante ou da equipe e, na equipe, a função: líder (vincula devs às demandas) ou dev. Quem está numa equipe ativa só muda de função depois de sair dela.',
+    },
+    {
+      id: 'admin-equipes',
+      seletor: '[data-tour="admin-equipes"]',
+      titulo: 'Equipes',
+      texto: 'Monte cada equipe com pelo menos um líder e os devs. Uma pessoa pode estar em várias equipes. A equipe não é apagada: desativada, sai das escolhas e continua no histórico.',
+    },
+    {
+      id: 'admin-metodologias',
+      seletor: '[data-tour="admin-metodologias"]',
+      titulo: 'Metodologias',
+      texto: 'As opções que a equipe escolhe ao definir como e quando a demanda será feita. Crie novas, edite ou desative: as demandas antigas guardam o nome usado.',
+    },
+  ];
 }
 
 function passosDetalheDemanda(equipe: boolean): PassoTour[] {
@@ -171,8 +204,8 @@ function passosDetalheDemanda(equipe: boolean): PassoTour[] {
       seletor: '[data-tour="aba-solicitacao"]',
       titulo: 'Solicitação',
       texto: equipe
-        ? 'Marque se é possível fazer, agende a reunião para validar as regras e defina a metodologia e as datas.'
-        : 'Quando o levantamento estiver pronto, escolha: deixar em stand-by para decidir depois ou enviar para a equipe. Aqui você acompanha a resposta.',
+        ? 'Marque se é possível fazer, agende a reunião para validar as regras e defina a metodologia e as datas. No bloco Desenvolvedores, o administrador ou um líder escolhe quem vai desenvolver; quem entra recebe um aviso.'
+        : 'Quando o levantamento estiver pronto, escolha: deixar em stand-by para decidir depois ou enviar para a equipe. Aqui você acompanha a resposta e vê quem vai desenvolver.',
     },
     {
       id: 'aba-requisitos',
@@ -193,10 +226,11 @@ function passosDetalheDemanda(equipe: boolean): PassoTour[] {
 
 /** Passos do tour: abas principais primeiro e, depois, as abas da página atual (se houver). */
 export function passosDoTour(url: string, opcoes: OpcoesTour): PassoTour[] {
-  const { equipe } = opcoes;
+  const { equipe, funcao } = opcoes;
   const caminho = url.split(/[?#]/)[0].replace(/\/+$/, '');
   const passos = passosGlobais(opcoes);
-  if (caminho === '/demandas') return [...passos, ...passosListaDemandas(equipe)];
+  if (caminho === '/demandas') return [...passos, ...passosListaDemandas(equipe, funcao)];
+  if (caminho.startsWith('/administracao') && opcoes.admin && equipe) return [...passos, ...passosAdministracao()];
   if (/^\/demandas\/(?!nova$)[^/]+(\/[^/]+)?$/.test(caminho)) return [...passos, ...passosDetalheDemanda(equipe)];
   return passos;
 }

@@ -22,7 +22,21 @@ export const routes: Routes = [
       { path: 'solucoes/:id', title: 'Solução · NEXUS', loadComponent: () => import('./features/solucoes/solucao-detalhe.page').then((m) => m.SolucaoDetalhePage) },
       { path: 'fila', title: 'Fila de atendimento · NEXUS', loadComponent: () => import('./features/fila/fila.page').then((m) => m.FilaPage) },
       { path: 'fila/:id', title: 'Chamado · NEXUS', loadComponent: () => import('./features/fila/chamado-detalhe.page').then((m) => m.ChamadoDetalhePage) },
-      { path: 'usuarios', title: 'Usuários · NEXUS', canActivate: [adminGuard], loadComponent: () => import('./features/usuarios/usuarios.page').then((m) => m.UsuariosPage) },
+      // Administração: só administrador, na visão da equipe. As abas são rotas filhas.
+      {
+        path: 'administracao',
+        canActivate: [adminGuard],
+        canActivateChild: [adminGuard],
+        loadComponent: () => import('./features/administracao/administracao.page').then((m) => m.AdministracaoPage),
+        children: [
+          { path: '', pathMatch: 'full', redirectTo: 'usuarios' },
+          { path: 'usuarios', title: 'Usuários · Administração · NEXUS', loadComponent: () => import('./features/usuarios/usuarios.page').then((m) => m.UsuariosPage) },
+          { path: 'equipes', title: 'Equipes · Administração · NEXUS', loadComponent: () => import('./features/administracao/equipes.page').then((m) => m.EquipesPage) },
+          { path: 'metodologias', title: 'Metodologias · Administração · NEXUS', loadComponent: () => import('./features/administracao/metodologias.page').then((m) => m.MetodologiasPage) },
+        ],
+      },
+      // Endereço antigo da gestão de usuários.
+      { path: 'usuarios', pathMatch: 'full', redirectTo: 'administracao/usuarios' },
       { path: '**', title: 'Página não encontrada · NEXUS', loadComponent: () => import('./features/nao-encontrada.page').then((m) => m.NaoEncontradaPage) },
     ],
   },

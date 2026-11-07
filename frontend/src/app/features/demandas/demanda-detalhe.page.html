@@ -94,6 +94,9 @@
               <dl class="pessoas">
                 <div><dt>Solicitante</dt><dd>@if (pessoa(d.solicitanteId); as p) { <nx-avatar [nome]="p.nome" [tamanho]="26" /> <span>{{ p.nome }}<small class="mudo">{{ p.organizacao }}</small></span> }</dd></div>
                 <div><dt>Responsável</dt><dd>@if (pessoa(d.responsavelId); as p) { <nx-avatar [nome]="p.nome" [tamanho]="26" /> <span>{{ p.nome }}<small class="mudo">{{ p.cargo }}</small></span> } @else { <span class="mudo">Definido pela equipe</span> }</dd></div>
+                @if (d.devs?.length) {
+                  <div><dt>Devs</dt><dd><span>{{ nomesDevs(d) }}</span></dd></div>
+                }
               </dl>
             </section>
             @if (d.cenario) {
@@ -555,12 +558,17 @@
                     } @else if (s.reuniao && sessao.ehEquipe()) {
                       <form class="form form-inline" (ngSubmit)="planejar()" novalidate [nxRascunho]="rascunho('planejamento')" #rp="nxRascunho">
                         <label class="campo"><span>Metodologia</span>
-                          <select class="select" name="metodologia" [(ngModel)]="plano.metodologia" [class.invalido]="erros()['metodologia']">
-                            <option value="">Escolha</option>
-                            <option value="Scrum">Scrum, entregas a cada 2 semanas</option>
-                            <option value="Kanban">Kanban, fluxo contínuo</option>
-                            <option value="Cascata">Cascata, entrega única</option>
+                          <select class="select" name="metodologia" [(ngModel)]="plano.metodologia" [class.invalido]="erros()['metodologia']" [disabled]="!metodologias()?.length">
+                            <option value="">{{ metodologias() === null ? 'Carregando…' : 'Escolha' }}</option>
+                            @for (m of metodologias() ?? []; track m.id) {
+                              <option [value]="m.nome">{{ m.nome }}{{ m.descricao ? ', ' + m.descricao : '' }}</option>
+                            }
                           </select>
+                          @if (erroMetodologias()) {
+                            <p class="erro-campo" role="alert">Não foi possível carregar as metodologias: {{ erroMetodologias() }}</p>
+                          } @else if (metodologias()?.length === 0) {
+                            <p class="mudo campo-ajuda">Nenhuma metodologia ativa. {{ sessao.ehAdmin() ? 'Cadastre uma em Administração › Metodologias.' : 'Peça ao administrador para cadastrar uma.' }}</p>
+                          }
                           <nx-erro-campo [mensagens]="erros()['metodologia']" />
                         </label>
                         <div class="campos-2">
@@ -602,6 +610,35 @@
               <section class="secao">
                 <h2>O que acontece agora</h2>
                 <p class="mudo">A equipe avalia, marca uma reunião com você para validar as regras e define como e quando o trabalho será feito. Você acompanha cada passo aqui e no calendário.</p>
+              </section>
+
+              <!-- Desenvolvedores: administrador ou líder vincula; os demais só leem -->
+              <section class="secao" data-tour="devs">
+                <div class="secao-topo">
+                  <h2>Desenvolvedores</h2>
+                  @if (podeVincular()) {
+                    <button type="button" class="btn btn-secundario btn-p" (click)="abrirDevs()"><nx-icon name="edit" [size]="14" /> {{ d.devs?.length ? 'Alterar' : 'Vincular devs' }}</button>
+                  }
+                </div>
+                @if (d.devs?.length) {
+                  @for (g of gruposDevs(); track g.nome) {
+                    <div class="devs-grupo">
+                      @if (g.nome) { <h3>{{ g.nome }}</h3> }
+                      <ul class="devs-lista">
+                        @for (p of g.devs; track p.id) {
+                          <li class="pessoa"><nx-avatar [nome]="p.nome" [tamanho]="24" /> {{ p.nome }}</li>
+                        }
+                      </ul>
+                    </div>
+                  }
+                } @else {
+                  <p class="mudo">
+                    @if (d.estado === 'INVIAVEL') { Não se aplica: a demanda foi marcada como inviável. }
+                    @else if (podeVincular()) { Nenhum dev vinculado ainda. Escolha quem vai desenvolver esta demanda. }
+                    @else if (sessao.ehEquipe()) { Nenhum dev vinculado ainda. O administrador ou um líder de equipe faz o vínculo. }
+                    @else { A equipe ainda não definiu quem vai desenvolver. }
+                  </p>
+                }
               </section>
             </aside>
           </div>
@@ -708,3 +745,28 @@
     <div class="carregando" aria-busy="true"><span></span><span></span><span></span></div>
   }
 </div>
+
+<!-- Vincular desenvolvedores (administrador ou líder) -->
+<nx-dialog titulo="Desenvolvedores da demanda" [aberto]="editandoDevs()" (fechou)="editandoDevs.set(false)">
+  @if (d(); as dd) {
+    <p class="mudo usuario-sub">{{ dd.codigo }} · {{ dd.nome }}</p>
+    <form class="form" (ngSubmit)="salvarDevs()" novalidate>
+      @if (erroDevs()) {
+        <p class="erro-campo" role="alert">Não foi possível carregar os devs: {{ erroDevs() }}</p>
+      } @else if (devsDisponiveis() === null) {
+        <div class="carregando" aria-busy="true"><span></span><span></span><span></span></div>
+      } @else {
+        <div>
+          <nx-multisselecao rotulo="Quem vai desenvolver" [opcoes]="opcoesDevs()" [(selecionados)]="devsSel" [invalido]="!!errosDevs().length"
+            vazio="Nenhuma pessoa ativa com a função Dev. O administrador define a função na Administração."
+            ajuda="Agrupados pela equipe. Quem entrar recebe um aviso; desmarque todos para tirar o vínculo." />
+          <nx-erro-campo [mensagens]="errosDevs()" />
+        </div>
+      }
+      <div class="form-acoes">
+        <button type="button" class="btn btn-secundario" (click)="editandoDevs.set(false)">Cancelar</button>
+        <button type="submit" class="btn btn-primario" [disabled]="salvandoDevs() || devsDisponiveis() === null">{{ salvandoDevs() ? 'Salvando…' : 'Salvar' }}</button>
+      </div>
+    </form>
+  }
+</nx-dialog>

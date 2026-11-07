@@ -4,7 +4,8 @@ import { Router, RouterLink } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import { Observable, Subscription, finalize, forkJoin, map, of, switchMap } from 'rxjs';
 import { NexusApi, lerErro } from '../../core/api/nexus-api.service';
-import { Atividade, Demanda, Job, Pergunta, Pessoa, ProximaPergunta, Requisito, StatusIa, TipoCenario } from '../../core/api/models';
+import { Atividade, Demanda, Dev, Job, Metodologia, Pergunta, Pessoa, ProximaPergunta, Requisito, Resumo, StatusIa, TipoCenario } from '../../core/api/models';
+import { OpcaoMulti } from '../../shared/ui/multisselecao.component';
 import { SessionService } from '../../core/session.service';
 import { UI } from '../../shared/ui/ui.components';
 import { ToastService } from '../../shared/ui/toast.service';
@@ -132,6 +133,35 @@ export class DemandaDetalhePage {
   viab = { possivel: null as boolean | null, justificativa: '' };
   reuniao = { data: '', local: 'Videochamada', pauta: 'Validar as regras de negócio com o solicitante.' };
   plano = { metodologia: '', inicio: '', previsao: '' };
+  /** Metodologias ativas (GET /metodologias, cadastradas na Administração). `null` = não carregou. */
+  readonly metodologias = signal<Metodologia[] | null>(null);
+  readonly erroMetodologias = signal('');
+
+  // Desenvolvedores vinculados: administrador ou líder edita; o resto da equipe e o solicitante só leem.
+  /** Devs ativos com as equipes (GET /devs, só equipe). `null` = não carregou (solicitante ou erro). */
+  readonly devsDisponiveis = signal<Dev[] | null>(null);
+  readonly erroDevs = signal('');
+  readonly editandoDevs = signal(false);
+  readonly devsSel = signal<string[]>([]);
+  readonly salvandoDevs = signal(false);
+  readonly errosDevs = signal<string[]>([]);
+  readonly podeVincular = computed(() => {
+    const d = this.d();
+    return !!d?.solicitacao && d.estado !== 'INVIAVEL' && this.sessao.podeVincularDevs();
+  });
+  /** Devs da demanda por equipe (a pessoa aparece em cada equipe ativa em que está). Sem /devs, uma lista só. */
+  readonly gruposDevs = computed(() => agruparPorEquipe(this.d()?.devs ?? [], this.devsDisponiveis()));
+  /** Opções do editor: devs ativos por equipe, mais os já vinculados que deixaram de ser devs ativos (para tirar). */
+  readonly opcoesDevs = computed<OpcaoMulti[]>(() => {
+    const todos = this.devsDisponiveis() ?? [];
+    const opcoes: OpcaoMulti[] = [];
+    for (const g of agruparPorEquipe(todos, todos)) g.devs.forEach((p) => opcoes.push({ id: p.id, nome: p.nome, grupo: g.nome }));
+    for (const p of this.d()?.devs ?? []) {
+      if (!todos.some((x) => x.id === p.id)) opcoes.push({ id: p.id, nome: p.nome, detalhe: 'não é mais dev ativo', grupo: 'Indisponíveis' });
+    }
+    return opcoes;
+  });
+
   // Validação de tipo de solução e protótipo pela equipe
   readonly rejeitandoArtefato = signal<'cenario' | 'prototipo' | null>(null);
   motivoArtefato = '';
@@ -353,6 +383,42 @@ export class DemandaDetalhePage {
     forkJoin({ d: this.api.demanda(id), p: this.api.pessoas(), a: atividades$ }).subscribe({
       next: ({ d, p, a }) => { this.d.set(d); this.pessoas.set(p); this.atividades.set(a); this.prepararFormularios(d); },
       error: (e) => this.erroCarga.set(lerErro(e).mensagem),
+    });
+    this.carregarApoioEquipe();
+  }
+
+  /** Metodologias e devs (rotas reais, só equipe). Falha aqui não impede de ver a demanda: a tela avisa onde precisa. */
+  private carregarApoioEquipe() {
+    this.metodologias.set(null);
+    this.devsDisponiveis.set(null);
+    this.erroDevs.set('');
+    if (!this.sessao.ehEquipe()) return;
+    this.erroMetodologias.set('');
+    this.api.metodologias().subscribe({ next: (m) => this.metodologias.set(m), error: (e) => { this.metodologias.set([]); this.erroMetodologias.set(lerErro(e).mensagem); } });
+    this.api.devs().subscribe({ next: (l) => this.devsDisponiveis.set(l), error: (e) => this.erroDevs.set(lerErro(e).mensagem) });
+  }
+
+  abrirDevs() {
+    this.devsSel.set((this.d()?.devs ?? []).map((p) => p.id));
+    this.errosDevs.set([]);
+    this.editandoDevs.set(true);
+    if (!this.devsDisponiveis()) this.api.devs().subscribe({ next: (l) => { this.devsDisponiveis.set(l); this.erroDevs.set(''); }, error: (e) => this.erroDevs.set(lerErro(e).mensagem) });
+  }
+
+  nomesDevs(d: Demanda) { return (d.devs ?? []).map((p) => p.nome).join(', '); }
+
+  salvarDevs() {
+    const d = this.d();
+    if (!d) return;
+    this.salvandoDevs.set(true);
+    this.api.vincularDevs(d.id, [...new Set(this.devsSel())]).pipe(finalize(() => this.salvandoDevs.set(false))).subscribe({
+      next: (nd) => {
+        const n = nd.devs?.length ?? 0;
+        this.d.set(nd);
+        this.editandoDevs.set(false);
+        this.toast.ok(n ? `${contar(n, 'dev vinculado', 'devs vinculados')} a esta demanda.` : 'Nenhum dev vinculado a esta demanda agora.');
+      },
+      error: (e) => { const er = lerErro(e); this.errosDevs.set(er.campos?.['devIds'] ?? []); this.toast.erro(er.mensagem); },
     });
   }
 
@@ -803,3 +869,22 @@ export class DemandaDetalhePage {
     });
   }
 }
+
+/** Agrupa pessoas pelas equipes ativas de cada uma (de /devs). Quem não está em nenhuma vai para "Sem equipe". */
+function agruparPorEquipe(pessoas: Resumo[], devs: Dev[] | null): { nome: string; devs: Resumo[] }[] {
+  if (!pessoas.length) return [];
+  if (!devs) return [{ nome: '', devs: [...pessoas].sort(porNome) }];
+  const grupos = new Map<string, Resumo[]>();
+  const por = (g: string, p: Resumo) => grupos.set(g, [...(grupos.get(g) ?? []), p]);
+  for (const p of pessoas) {
+    const equipes = devs.find((x) => x.id === p.id)?.equipes ?? [];
+    if (!devs.some((x) => x.id === p.id)) por('Fora das equipes ativas', p);
+    else if (!equipes.length) por('Sem equipe', p);
+    else equipes.forEach((e) => por(e.nome, p));
+  }
+  const fim = ['Sem equipe', 'Fora das equipes ativas'];
+  return [...grupos].map(([nome, l]) => ({ nome, devs: l.sort(porNome) }))
+    .sort((a, b) => Number(fim.includes(a.nome)) - Number(fim.includes(b.nome)) || a.nome.localeCompare(b.nome, 'pt-BR'));
+}
+
+const porNome = (a: Resumo, b: Resumo) => a.nome.localeCompare(b.nome, 'pt-BR');
