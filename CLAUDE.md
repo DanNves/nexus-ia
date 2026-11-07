@@ -72,7 +72,8 @@ A IA não pode:
 - decidir viabilidade, metodologia ou prazo;
 - executar comandos, alterar infraestrutura ou banco;
 - publicar conhecimento ou enviar documento ao cliente sem validação;
-- receber dados pessoais sem anonimização (§19).
+- receber dados pessoais sem anonimização (§19);
+- responder fora do propósito do sistema (ex.: receita de bolo, piada, dever de casa, conversa geral). Ela só trata da necessidade de software da demanda ou do chamado em atendimento. O assunto do negócio do cliente é válido: "encomendas de bolos" é necessidade; "a receita do bolo" não é. Por isso a decisão é do modelo, com regra no prompt e avaliação (AV-*), nunca filtro por palavra-chave (decisão do autor, 2026-11-06).
 
 Toda tela com conteúdo gerado deve indicar visualmente que é **sugestão da IA** e quem valida.
 
@@ -148,6 +149,7 @@ O conteúdo original fica na plataforma; o que vai para a IA é a versão anonim
 - a IA sugere as perguntas **em rodadas** (até 5 por chamada, no máximo 3 rodadas por demanda — `IA_ENTREVISTA_MAX_RODADAS`), lendo a necessidade e as respostas anteriores: não pergunta o que já foi dito, aprofunda "Não sei"/"Outro" e diz quando a informação já basta;
 - cada opção traz os **sinais** do catálogo (`backend/apps/cenario/domain/sinais.py`); o cenário é pontuado por regra a partir deles;
 - a interface acrescenta "Outro" e "Não sei"; perguntas da IA aparecem como sugestão (modelo indicado);
+- **não pergunta o que o texto já respondeu (2026-11-06, pedido do autor):** antes das perguntas a IA preenche `jaEsclarecido`, um item por tema (`usuarios`, `onde`, `internet`, `perifericos`, `localizacao`, `frequencia`, `resultado`, `integracao`, `volume`; `TEMAS` em `apps/cenario/domain/sinais.py`) com citação literal e sinais. O domínio (`apps/ia/domain/entrevista.py`) descarta citação que não está no texto ou que vem de frase sobre o processo atual ("hoje…"), e tira pergunta de tema resolvido pelo texto ou por resposta anterior. Os sinais do texto contam no cenário. O solicitante vê "Já entendido pelo seu texto" e pode **corrigir**: o sinal sai e a pergunta do tema volta. Sem IA, o roteiro padrão faz a mesma leitura por regra estreita (`identificarNoTexto`), com rótulo de regra fixa;
 - se a IA falhar ou a cota acabar, a entrevista continua pelo **roteiro padrão** fixo (sem rótulo de IA).
 
 **Detalhamento *(proposta — a confirmar)*:**
@@ -205,7 +207,7 @@ Gerado **somente a partir de artefatos aprovados** (baseline vigente). Conteúdo
 - pendências e premissas;
 - histórico de versões do documento.
 
-Formato de saída: **pendente** (HTML imprimível / PDF / DOCX).
+Formato de saída: **pendente** (HTML imprimível / PDF / DOCX). Implementado (2026-11-06): HTML imprimível com "Imprimir ou salvar PDF" (`features/demandas/documento-requisitos.component`), com resumo executivo montado por regra (sem texto novo de IA), identificação, necessidade, levantamento, solução recomendada, análise e planejamento, requisitos aprovados com quem aprovou, telas, pendências, premissas e histórico. Cenário e protótipo mostram o estado real ("ainda não validado"). Só sai como "Documento de requisitos" com **todas** as condições (decisão do autor, 2026-11-06; regra em `shared/relatorio.ts`): viabilidade possível, metodologia e datas, ao menos 1 requisito aprovado, nenhum em PROPOSTO, cenário e protótipo APROVADO pela equipe (ação de aprovar/rejeitar com motivo nas abas Levantamento e Protótipo). Fora disso a mesma aba extrai um **resumo preliminar** da demanda (pedido do autor, 2026-11-06), identificado como tal, com os requisitos "aprovados até agora" e o que falta decidir. O relatório é sempre a versão pública (sem rejeições, propostos nem autoria de IA no histórico) e lista as fontes só por título, tipo e data. Lacunas frente ao conteúdo mínimo: **critérios de aceite** não existem no modelo (aparecem como pendência) e **histórico de versões do documento** ainda não existe (usa o histórico da demanda).
 
 ### 5.9 Evolução
 Futuramente ou durante o processo, **a depender da metodologia**, o cliente pode abrir **novo processo** para solicitar **adição/melhorias**, vinculado ao original e herdando o contexto. Como a metodologia afeta esse momento está pendente (§30). Um chamado também pode ser convertido em novo processo *(proposta — a confirmar)*.
@@ -313,7 +315,7 @@ nexus-ia/
 Front faz polling com intervalo crescente (implementado: começa em ~1 s, ×1,4, até 3 s, com novas tentativas em falha transitória). Falhas são registradas com mensagem tratada, nunca exceção bruta.
 
 ### Como rodar (localhost)
-- Back (primeira vez): `cd backend && python -m venv venv && venv\Scripts\activate && pip install -r requirements/base.txt`; copiar `.env.example` para `.env` (preencher `DJANGO_SECRET_KEY` e, para IA real, `GEMINI_API_KEY`); `python manage.py migrate` e `python manage.py seed_demo` (cria `EquipeAdmin`/`123` e `Usuario`/`123`, só em DEBUG).
+- Back (primeira vez): `cd backend && python -m venv venv && venv\Scripts\activate && pip install -r requirements/base.txt`; copiar `.env.example` para `.env` (preencher `DJANGO_SECRET_KEY` e, para IA real, `GEMINI_API_KEY`); `python manage.py migrate` e `python manage.py seed_demo` (cria `Admin`, `EquipeAdmin` (líder e admin), `Dev` e `Usuario`, senha `123`, e a equipe "Desenvolvimento", só em DEBUG).
 - Back: `cd backend && venv\Scripts\activate && python manage.py runserver` → http://localhost:8000
 - Front: `cd frontend && npm start` → http://localhost:4200 (**porta 4200 obrigatória**: o proxy `/api` → 8000 deixa front e API na mesma origem; as rotas `/auth/*` recusam outras origens).
 - IA sem gastar: `IA_PROVEDOR=fake` no `.env`. Testar o provedor real: `python manage.py ia_testar`; qualidade: `python manage.py ia_avaliar`.
@@ -332,12 +334,12 @@ Front faz polling com intervalo crescente (implementado: começa em ~1 s, ×1,4,
 /calendario                    mês + agenda do dia + novo compromisso
 /solucoes, /solucoes/:id       versões, demanda de origem, chamados
 /fila, /fila/:id               posição na fila (cliente), fila ordenada e atendimento com IA (equipe)
-/usuarios                      gestão de usuários (só administrador, na visão da equipe): cadastrar, perfil, admin, ativar/desativar, redefinir senha
+/administracao[/:aba]         só administrador, na visão da equipe: usuarios (cadastrar, perfil, função Líder/Dev, admin, ativar/desativar, redefinir senha) | equipes (líderes e devs; desativa, não exclui) | metodologias (cria, edita, desativa). `/usuarios` redireciona (2026-11-07)
 /entrar, /criar-conta          acesso (públicas; demais rotas exigem sessão). Cadastro público cria sempre CLIENTE
 **                             página não encontrada
 ```
 
-Perfil: vem do usuário logado (JWT). **Papéis (2026-11-03, `docs/PERFIS.md`):** **Solicitante** (código `CLIENTE`), **Equipe responsável** (`EQUIPE`) e **Administrador** (`EQUIPE` + `is_staff`, vê o item Usuários); rótulos da navbar e do papel em `app.component.ts` e `core/session.service.ts`. **Visão:** quem é da equipe alterna na navbar entre **Solicitante** (vê exatamente o que um solicitante vê, pode abrir demandas) e **Equipe** (linha roxa no topo; sem "Nova demanda"). Solicitante só tem a própria visão. Usuários de demonstração: `EquipeAdmin` (Equipe responsável) e `Usuario` (Solicitante), senha `123`, só em desenvolvimento. O botão **Ajuda** no topo abre o tour guiado aba por aba (`shared/ajuda/`).
+Perfil: vem do usuário logado (JWT). **Papéis (2026-11-03, `docs/PERFIS.md`):** **Solicitante** (código `CLIENTE`), **Equipe responsável** (`EQUIPE`) e **Administrador** (`EQUIPE` + `is_staff`, vê o item Administração: usuários, equipes e metodologias). Quem é da equipe pode ter **função** Líder ou Dev (`Usuario.funcao`); equipes têm um ou mais líderes e devs, e uma pessoa pode estar em várias. Administrador ou líder vincula um ou mais devs a uma demanda depois da solicitação (aba Solicitação); dev e líder filtram "Vinculadas a mim" (2026-11-07, `docs/PERFIS.md`); rótulos da navbar e do papel em `app.component.ts` e `core/session.service.ts`. **Visão:** quem é da equipe alterna na navbar entre **Solicitante** (vê exatamente o que um solicitante vê, pode abrir demandas) e **Equipe** (linha roxa no topo; sem "Nova demanda"). Solicitante só tem a própria visão. Usuários de demonstração: `EquipeAdmin` (Equipe responsável) e `Usuario` (Solicitante), senha `123`, só em desenvolvimento. O botão **Ajuda** no topo abre o tour guiado aba por aba (`shared/ajuda/`).
 
 Proposta original do novo escopo (referência para itens ainda não implementados, como validações, indicadores e ADM):
 
@@ -381,8 +383,8 @@ A navbar principal deve ser **horizontal, limpa e contínua**. **Este é o padr�
 
 ### USAR
 Marca NEXUS à esquerda; itens principais ao centro; à direita: **Novo processo | Busca | Notificações | Usuário**.
-Itens principais (implementado): **Visão geral | Demandas | Calendário | Soluções | Fila** na visão da equipe (+ **Usuários** para administrador); na visão do solicitante, os mesmos destinos com rótulos próprios: **Visão geral | Demandas | Agenda | Soluções | Chamados** (ver `docs/PERFIS.md`). À direita: seletor de visão **Solicitante | Equipe** (só equipe), **Ajuda** (tour guiado), notificações, **Nova demanda** (só na visão do solicitante) e menu do usuário (papel, busca Ctrl K, modo escuro, sair). O campo de busca saiu da barra (2026-10-15): fica no atalho Ctrl K e no menu do usuário. Indicadores, ADM e Configurações: ainda não implementados.
-Os itens visíveis dependem do perfil (solicitante não vê Usuários, Atividades nem ações da equipe). Toda rota deve ter acesso pela navegação do perfil que a usa.
+Itens principais (implementado): **Visão geral | Demandas | Calendário | Soluções | Fila** na visão da equipe (+ **Administração** para administrador); na visão do solicitante, os mesmos destinos com rótulos próprios: **Visão geral | Demandas | Agenda | Soluções | Chamados** (ver `docs/PERFIS.md`). À direita: seletor de visão **Solicitante | Equipe** (só equipe), **Ajuda** (tour guiado), notificações, **Nova demanda** (só na visão do solicitante) e menu do usuário (papel, busca Ctrl K, modo escuro, sair). O campo de busca saiu da barra (2026-10-15): fica no atalho Ctrl K e no menu do usuário. Administração (usuários, equipes, metodologias) implementada em 2026-11-07; Indicadores, demais itens do ADM (templates de tela, prompts, log da IA) e Configurações: ainda não implementados.
+Os itens visíveis dependem do perfil (solicitante não vê Administração, Atividades nem ações da equipe). Toda rota deve ter acesso pela navegação do perfil que a usa.
 
 Item atual: texto azul, fundo azul muito suave, linha inferior azul, ícone azul.
 Itens não ativos: fundo transparente, texto azul/cinza, sem borda, sem caixa individual.

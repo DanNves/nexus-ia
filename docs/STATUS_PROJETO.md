@@ -6,6 +6,22 @@ Data: 2026-11-03
 
 Autenticação e IA já são **reais** no Django (a IA também sugere as perguntas da entrevista). O restante do domínio (demandas, atividades, calendário, soluções, chamados, cenário e protótipo) continua no interceptor `core/api/mock-backend.interceptor.ts`, que repassa ao Django as rotas reais (`/api/v1/auth/*`, `/api/v1/me`, `/api/v1/ia/*`, `/api/v1/jobs/:id`). Contrato em `claude/front/contratos.md`.
 
+### Entregue em 2026-11-07
+- **Administração:** o Administrador cadastra usuários com função Líder ou Dev, equipes (um ou mais líderes e devs; desativa, não exclui) e metodologias (`apps/planejamento`, com Scrum, Kanban e Cascata semeadas). Administrador ou líder vincula um ou mais devs a uma demanda depois da solicitação; o planejamento usa as metodologias ativas; o relatório mostra os devs. Contas de demonstração: `Admin`, `EquipeAdmin`, `Dev`, `Usuario`.
+- **Documento × resumo:** só vira "Documento de requisitos" com viabilidade, metodologia e datas, requisitos todos decididos (ao menos 1 aprovado) e cenário e protótipo aprovados pela equipe (ação nova de aprovar ou rejeitar com motivo). Antes disso, "Resumo da demanda". Sem nenhuma resposta, gerar o cenário exige "Está correto". O relatório é sempre a versão pública e lista as fontes sem o texto da ata.
+- **IA:** regra de escopo nas três tarefas (fora do propósito do sistema não é atendido; sem filtro por palavra-chave), conferência de citação mais estrita, máscara de dado pessoal no trecho, temas recusados voltam como pergunta, e o servidor já aceita o modo conversa (leitura do texto livre e leitura final). Prompts: `entrevista` v8, `requisitos` v5, `sugestao_suporte` v4.
+- **Leitura do texto sem IA** reescrita: 88 de 88 casos em `npm run test:regras` (a versão anterior errava 44 de 67 frases).
+- Revisões de QA, PO e segurança aplicadas (`claude/qa.md`, `claude/po.md`, `claude/seguranca.md`).
+- Verificação: 373 testes do backend; `npm run check`, `npm run build` e `npm run test:regras`; avaliação real da `entrevista` v8 com 13/15 casos (detalhes em `claude/ia.md`); fluxos no navegador por papel.
+- Pendente: telas dos três modos da entrevista (opções, conversa e voz em breve); o backend do modo conversa já está pronto.
+
+### Entregue em 2026-11-06
+- **Entrevista que não repete o que o texto já disse:** prompt `entrevista` v6 com `jaEsclarecido` (tema, entendimento, citação literal, sinais); o domínio confere a citação, recusa frase sobre o processo atual e tira pergunta de tema resolvido, mesmo com outras palavras. Os sinais do texto entram no cenário. O solicitante vê o que foi entendido e pode corrigir. O roteiro padrão também lê o texto (regra fixa e estreita).
+- **Documento de requisitos reestruturado:** resumo executivo por regra, 10 seções, requisitos com quem aprovou, pendências e premissas, histórico; impressão sempre clara, com quebras de página tratadas. Faltam critérios de aceite e versões do documento (CLAUDE.md §5.8).
+- **Resumo preliminar:** a aba Documento extrai um resumo assim que a demanda tem necessidade ou respostas, sem esperar a equipe; o documento de requisitos continua saindo só com requisitos aprovados.
+- Correção: a tela não recarregava a demanda depois de uma rodada da IA (resumo e entendidos só apareciam depois da primeira resposta).
+- Verificação: 214 testes do backend; `ia_avaliar` real da entrevista 6/7 casos, 76/78 critérios (detalhes em `claude/ia.md`); `npm run check` e `npm run build`; fluxo no navegador (entrevista, correção, queda no roteiro, documento e PDF).
+
 ### Entregue em 2026-11-03
 - **Template do protótipo gerado:** `frontend/template/shadcn-dashboard/` (referência React; guia em `frontend/template/README.md`). Vale **só** para as telas que a IA (hoje, o simulador) gera para o solicitante: o kit `frontend/src/app/core/api/prototipo-template.ts` monta as telas de web, desktop, mobile, rotina agendada e API no visual do template, sem scripts e no iframe com sandbox. A interface do NEXUS continua com o padrão próprio (navbar horizontal). O template chegou a ser aplicado à interface inteira (`e5719f7`) e isso foi desfeito (`7b6e7d0`).
 - **Papéis separados:** Solicitante, Equipe responsável e Administrador (`docs/PERFIS.md`), na interface atual: seletor **Solicitante | Equipe**, papel no menu do usuário, rótulos da navbar por visão e textos das telas e do tour.

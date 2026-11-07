@@ -115,12 +115,14 @@ python manage.py migrate
 python manage.py seed_demo
 ```
 
-O `seed_demo` cria duas contas, **só para demonstração** (funciona apenas com `DJANGO_DEBUG=True`):
+O `seed_demo` cria quatro contas e a equipe "Desenvolvimento" (líder Rafael, dev Júlia), **só para demonstração** (funciona apenas com `DJANGO_DEBUG=True`):
 
-| | Usuário | Senha | Perfil | Nome na demonstração |
+| | Usuário | Senha | Papel | Nome na demonstração |
 |---|---|---|---|---|
-| 🛡️ | `EquipeAdmin` | `123` | Equipe + administrador | Rafael Lima |
-| 👤 | `Usuario` | `123` | Cliente | Marina Costa |
+| ⚙️ | `Admin` | `123` | Administrador (equipe, sem função de líder ou dev) | Ana Ribeiro |
+| 🛡️ | `EquipeAdmin` | `123` | Administrador e líder da equipe "Desenvolvimento" | Rafael Lima |
+| 💻 | `Dev` | `123` | Equipe, função dev (equipe "Desenvolvimento") | Júlia Santos |
+| 👤 | `Usuario` | `123` | Solicitante | Marina Costa |
 
 ### 3.5 Subir o backend
 
@@ -152,10 +154,10 @@ npm start
 ## 🎉 5. Acessar
 
 1. Abra **http://localhost:4200**.
-2. Entre com `EquipeAdmin` / `123` (equipe) ou `Usuario` / `123` (cliente).
+2. Entre com uma das contas acima (senha `123`): `Admin` (administrador), `EquipeAdmin` (líder e administrador), `Dev` (desenvolvedora) ou `Usuario` (solicitante). Elas também aparecem como atalho na tela de entrada.
 3. Clique em **Ajuda** (no topo) para um tour pela tela atual.
 
-> 💡 Entrando como **EquipeAdmin**, use o seletor **Cliente | Equipe** no topo para ver o sistema como um cliente vê. Na visão da equipe aparece uma linha roxa no topo e o item **Usuários**.
+> 💡 Quem é da equipe usa o seletor **Solicitante | Equipe** no topo para ver o sistema como um solicitante vê. Na visão da equipe aparece uma linha roxa no topo; para administradores, também o item **Administração** (usuários, equipes e metodologias). Para ver o vínculo de devs: entre como `EquipeAdmin`, abra uma demanda já enviada à equipe, aba **Solicitação**, bloco **Desenvolvedores**; depois entre como `Dev` e use o filtro **Vinculadas a mim** em Demandas.
 
 ---
 
@@ -229,7 +231,7 @@ Build e testes passando são requisito para aceitar uma entrega.
 
 | Comando (em `backend/`, com o venv ativo) | Para quê |
 |---|---|
-| `python manage.py seed_demo` | Recria/restaura as contas `EquipeAdmin` e `Usuario` com senha `123` |
+| `python manage.py seed_demo` | Recria/restaura as contas `Admin`, `EquipeAdmin`, `Dev` e `Usuario` (senha `123`) e a equipe "Desenvolvimento" |
 | `python manage.py createsuperuser` | Cria um administrador do painel do Django |
 | `python manage.py runserver 8000` | Sobe a API numa porta específica |
 | `http://localhost:8000/admin/` | Painel administrativo do Django |

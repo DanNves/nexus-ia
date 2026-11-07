@@ -81,7 +81,7 @@ Base: `docs/ARQUITETURA.md` §5 e §11 + fluxo em `docs/FLUXO.md`.
 | Solicitacao | demanda, aberta_em, responsavel, estado |
 | Viabilidade | solicitacao, resultado (POSSIVEL, INVIAVEL; COM_RESSALVAS proposta), justificativa, decidido_por, decidido_em |
 | Reuniao | solicitacao, data_hora, participantes, pauta, ata (texto → pode virar FonteInformacao) |
-| Metodologia | nome (SCRUM, KANBAN, CASCATA, HIBRIDA…), descricao, ativo — mantido no ADM |
+| Metodologia | nome (único sem diferenciar maiúsculas), descricao, ativa — mantido no ADM (`apps/planejamento`; Scrum, Kanban e Cascata semeadas) |
 | PlanoTrabalho | solicitacao, metodologia, data_inicio, data_previsao, responsavel |
 | ItemBacklog | plano, requisito, titulo, estado, ordem |
 | Iteracao | plano, numero, inicio, fim, objetivo |
