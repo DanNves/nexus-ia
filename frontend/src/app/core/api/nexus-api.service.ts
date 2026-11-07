@@ -39,12 +39,28 @@ export class NexusApi {
   responder(id: string, body: { perguntaId: string; valores: string[]; outro?: string; naoSei?: boolean }) {
     return this.http.post<ProximaPergunta>(`${API}/demandas/${id}/entrevista/respostas`, body);
   }
+  /** O solicitante corrige um item entendido do texto: a pergunta do tema volta. */
+  reabrirTema(id: string, tema: string) {
+    return this.http.post<ProximaPergunta>(`${API}/demandas/${id}/entrevista/esclarecidos/${encodeURIComponent(tema)}/reabrir`, {});
+  }
+  /** "Está correto": confirma a lista de entendidos (exigido para gerar o cenário sem nenhuma resposta). */
+  confirmarEntendido(id: string) { return this.http.post<Demanda>(`${API}/demandas/${id}/entrevista/esclarecidos/confirmar`, {}); }
+  /** Depois de `foraDoEscopo`: a descrição da necessidade de software; a entrevista recomeça (próxima: `precisaRodada`). */
+  descreverNecessidade(id: string, texto: string) { return this.http.post<ProximaPergunta>(`${API}/demandas/${id}/entrevista/necessidade`, { texto }); }
   /** Próxima rodada da entrevista: `{ job }` (IA gerando; acompanhe com acompanharJob) ou `{ proxima }` (pronta/roteiro). */
   pedirRodada(id: string, body: { semIa?: boolean } = {}) {
     return this.http.post<RespostaRodada>(`${API}/demandas/${id}/entrevista/rodada`, body);
   }
   gerarCenario(id: string) { return this.http.post<Job>(`${API}/demandas/${id}/cenario/gerar`, {}); }
   escolherCenario(id: string, tipo: string) { return this.http.post<Demanda>(`${API}/demandas/${id}/cenario/escolher`, { tipo }); }
+  /** Equipe valida tipo de solução ou protótipo (§5.7 item 4). Rejeitar exige motivo. */
+  decidirArtefato(id: string, artefato: 'cenario' | 'prototipo', body: { decisao: 'APROVAR' | 'REJEITAR'; motivo?: string }) {
+    return this.http.post<Demanda>(`${API}/demandas/${id}/${artefato}/decisao`, body);
+  }
+  /** Equipe, depois de rejeitar o tipo de solução: propõe um tipo do ranking para nova validação. */
+  proporCenario(id: string, tipo: string) { return this.http.post<Demanda>(`${API}/demandas/${id}/cenario/propor`, { tipo }); }
+  /** Equipe, depois de rejeitar o protótipo: nova versão para validar. */
+  refazerPrototipo(id: string) { return this.http.post<Demanda>(`${API}/demandas/${id}/prototipo/refazer`, {}); }
   encerrar(id: string, opcao: 'STAND_BY' | 'SOLICITAR') { return this.http.post<Demanda>(`${API}/demandas/${id}/encerrar`, { opcao }); }
   retomar(id: string) { return this.http.post<Demanda>(`${API}/demandas/${id}/retomar`, {}); }
   viabilidade(id: string, body: { possivel: boolean; justificativa: string }) { return this.http.post<Demanda>(`${API}/demandas/${id}/viabilidade`, body); }

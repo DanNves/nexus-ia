@@ -1,0 +1,222 @@
+@let d = demanda();
+<article class="documento">
+  <header class="doc-capa">
+    <p class="doc-sobre">{{ titulo() }} · {{ d.codigo }}</p>
+    <h1>{{ d.nome }}</h1>
+    <p>{{ d.descricao }}</p>
+    <p class="doc-linha">
+      <nx-badge [tom]="ESTADO_DEMANDA[d.estado].tom">{{ ESTADO_DEMANDA[d.estado].rotulo }}</nx-badge>
+      <span class="mudo">Posição de {{ dataCompleta(d.atualizadaEm) }}</span>
+    </p>
+    @if (encerrada()) {
+      <p class="doc-aviso"><strong>Demanda encerrada.</strong> A equipe avaliou como inviável{{ d.solicitacao?.viabilidade ? ' em ' + dataCompleta(d.solicitacao!.viabilidade!.decididoEm) : '' }}. Este resumo registra o que foi levantado; não haverá documento de requisitos.</p>
+    } @else if (preliminar()) {
+      <p class="doc-aviso"><strong>Resumo preliminar.</strong> Ainda não é o documento de requisitos: há etapas sem validação da equipe (veja as pendências) e o que está aqui pode mudar.</p>
+    }
+  </header>
+
+  <section>
+    <h2>Resumo executivo</h2>
+    <div class="doc-texto">
+      @for (frase of resumo(); track $index) { <p>{{ frase }}</p> }
+    </div>
+    <dl class="doc-indicadores">
+      @for (i of indicadores(); track i.rotulo) {
+        <div><dt>{{ i.rotulo }}</dt><dd>{{ i.valor }}</dd>@if (i.nota) { <small class="mudo">{{ i.nota }}</small> }</div>
+      }
+    </dl>
+  </section>
+
+  <section>
+    <h2>Identificação</h2>
+    <dl class="documento-meta">
+      <div><dt>Código</dt><dd>{{ d.codigo }}</dd></div>
+      <div><dt>Tipo</dt><dd>{{ d.processoPaiId ? 'Melhoria de uma demanda existente' : 'Nova demanda' }}</dd></div>
+      <div><dt>Solicitante</dt><dd>{{ solicitante()?.nome }}</dd></div>
+      <div><dt>Organização</dt><dd>{{ solicitante()?.organizacao || 'Não informada' }}</dd></div>
+      <div><dt>Responsável na equipe</dt><dd>{{ responsavel()?.nome || (encerrada() ? 'Não se aplica' : 'A definir') }}</dd></div>
+      <div><dt>Prioridade</dt><dd>{{ PRIORIDADE[d.prioridade].rotulo }}</dd></div>
+      <div><dt>Abertura</dt><dd>{{ dataCompleta(d.criadaEm) }}</dd></div>
+      <div><dt>Última atualização</dt><dd>{{ dataCompleta(d.atualizadaEm) }}</dd></div>
+    </dl>
+  </section>
+
+  @if (d.fontes.length) {
+    <section>
+      <h2>Fontes de informação</h2>
+      <p class="mudo">O conteúdo de cada fonte fica guardado na demanda, no NEXUS; aqui sai só a referência.</p>
+      <table class="doc-tabela">
+        <thead><tr><th>Título</th><th>Tipo</th><th>Registrada em</th></tr></thead>
+        <tbody>
+          @for (f of d.fontes; track f.id) {
+            <tr><td>{{ f.titulo }}</td><td>{{ f.tipo === 'ATA' ? 'Ata ou transcrição' : 'Texto do solicitante' }}</td><td class="doc-codigo">{{ dataCompleta(f.criadaEm) }}</td></tr>
+          }
+        </tbody>
+      </table>
+    </section>
+  }
+
+  @if (d.respostas.length || esclarecidos().length) {
+    <section>
+      <h2>Levantamento</h2>
+      @if (esclarecidos().length) {
+        <h3>Entendido pelo texto do solicitante</h3>
+        <p class="mudo">
+          Leitura do texto, sem pergunta direta: é sugestão e não foi validada pela equipe item a item.
+          @if (confirmadoEm(); as em) { O solicitante confirmou estes pontos em {{ dataCompleta(em) }}. }
+        </p>
+        <table class="doc-tabela">
+          <thead><tr><th>Assunto</th><th>Entendimento</th><th>Trecho que sustenta</th><th>Origem</th></tr></thead>
+          <tbody>
+            @for (e of esclarecidos(); track e.tema) {
+              <tr><td>{{ TEMA_ENTREVISTA[e.tema] }}</td><td>{{ e.entendimento }}</td><td><q>{{ e.trecho }}</q></td><td>{{ origemItem(e) }}</td></tr>
+            }
+          </tbody>
+        </table>
+      }
+      @if (d.respostas.length) {
+        <h3>Respostas da entrevista</h3>
+        <table class="doc-tabela">
+          <thead><tr><th>Pergunta</th><th>Resposta</th></tr></thead>
+          <tbody>
+            @for (r of d.respostas; track r.perguntaId) {
+              <tr><td>{{ r.enunciado }}</td><td>{{ textoResposta(r) }}</td></tr>
+            }
+          </tbody>
+        </table>
+      }
+    </section>
+  }
+
+  @if (d.cenario && escolhido(); as e) {
+    <section>
+      <h2>{{ cenarioValidado() ? 'Solução escolhida' : 'Solução recomendada' }}</h2>
+      <p class="doc-linha">
+        <strong>{{ indefinicao()?.tipo === 'SEM_SINAIS' ? 'Sem indicação clara' : e.nome }}</strong>
+        @if (indefinicao()?.tipo !== 'SEM_SINAIS') { <span class="mudo">{{ e.pontuacao }}% de aderência</span> }
+        @if (cenarioValidado()) { <nx-badge tom="verde">Validado pela equipe</nx-badge> }
+        @else { <nx-badge tom="laranja">{{ naoValidado() }}</nx-badge> }
+      </p>
+      <p class="mudo">
+        Calculado por regra fixa {{ baseCenario() }}.
+        @if (cenarioValidado() && d.cenario.decididoPor) { Validado por {{ d.cenario.decididoPor }} em {{ dataCompleta(d.cenario.decididoEm) }}. }
+        @if (indefinicao()?.tipo === 'EMPATE') { Houve empate no topo do ranking; a escolha fica para a equipe. }
+        @if (indefinicao()?.tipo === 'SEM_SINAIS') { O levantamento não trouxe sinais para comparar os tipos; o protótipo usou {{ e.nome }} só como ponto de partida. }
+      </p>
+      <table class="doc-tabela">
+        <thead><tr><th>Alternativa</th><th>Aderência</th><th>O que pesou</th></tr></thead>
+        <tbody>
+          @for (c of d.cenario.ranking; track c.tipo) {
+            <tr [class.doc-destaque]="c.tipo === d.cenario.recomendado">
+              <td>{{ c.nome }}</td>
+              <td class="doc-numero">{{ c.pontuacao ? c.pontuacao + '%' : 'Sem sinais' }}</td>
+              <td>{{ c.motivos.join('; ') || 'Sem sinais a favor' }}</td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    </section>
+  }
+
+  @if (d.solicitacao; as s) {
+    <section>
+      <h2>Análise e planejamento</h2>
+      <dl class="documento-meta">
+        <div><dt>Solicitação aberta em</dt><dd>{{ dataCompleta(s.abertaEm) }}</dd></div>
+        @if (s.viabilidade; as v) {
+          <div><dt>Viabilidade</dt><dd>{{ v.possivel ? 'Possível' : 'Inviável' }}, por {{ v.decididoPor }} em {{ dataCompleta(v.decididoEm) }}</dd></div>
+          <div class="doc-largo"><dt>Justificativa</dt><dd>{{ v.justificativa }}</dd></div>
+        }
+        @if (s.reuniao; as r) {
+          <div><dt>Reunião de validação</dt><dd>{{ dataHora(r.data) }}</dd></div>
+          <div><dt>Pauta</dt><dd>{{ r.pauta }}</dd></div>
+        }
+        @if (s.planejamento; as pl) {
+          <div><dt>Metodologia</dt><dd>{{ pl.metodologia }}</dd></div>
+          <div><dt>Período</dt><dd>{{ dataCompleta(pl.inicio) }} a {{ dataCompleta(pl.previsao) }} ({{ periodo() }})</dd></div>
+        }
+        @if (s.viabilidade?.possivel !== false) {
+          <div class="doc-largo"><dt>Desenvolvedores</dt><dd>{{ d.devs?.length ? nomesDevs() : 'A definir pela equipe' }}</dd></div>
+        }
+      </dl>
+    </section>
+  }
+
+  @if (!preliminar() || aprovados().length) {
+    <section>
+      <h2>{{ preliminar() ? 'Requisitos aprovados até agora' : 'Requisitos aprovados' }}</h2>
+      <p class="mudo">{{ preliminar() ? 'Só os já aprovados pela equipe responsável. A lista pode crescer até o documento de requisitos.' : 'Só entram aqui os requisitos aprovados pela equipe responsável.' }}</p>
+      @for (g of requisitosPorTipo(); track g.tipo) {
+        <h3>{{ g.nome }} ({{ g.itens.length }})</h3>
+        <table class="doc-tabela">
+          <thead><tr><th>Código</th><th>Requisito</th><th>Aprovação</th></tr></thead>
+          <tbody>
+            @for (r of g.itens; track r.id) {
+              <tr>
+                <td class="doc-codigo">{{ r.codigo }}</td>
+                <td><strong>{{ r.titulo }}</strong><br />{{ r.descricao }}</td>
+                <td>{{ decisaoDe(r) }}</td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      }
+    </section>
+  }
+
+  @if (d.prototipo; as pr) {
+    <section>
+      <h2>Telas previstas</h2>
+      <p class="doc-linha">
+        @if (pr.estado === 'APROVADO') { <nx-badge tom="verde">Validado pela equipe</nx-badge> }
+        @else { <nx-badge tom="laranja">{{ naoValidado() }}</nx-badge> }
+        @if (pr.versao) { <span class="mudo">Versão {{ pr.versao }}</span> }
+      </p>
+      <ol class="doc-lista">
+        @for (t of pr.telas; track t.id) { <li>{{ t.nome }}</li> }
+      </ol>
+      <p class="mudo">Montadas pelo simulador de demonstração. O protótipo navegável fica na aba Protótipo; detalhes mudam no desenvolvimento.</p>
+    </section>
+  }
+
+  @if (pendencias().length || esclarecidos().length) {
+    <section>
+      <h2>{{ pendencias().length ? 'Pendências e premissas' : 'Premissas' }}</h2>
+      @if (pendencias().length) {
+        <h3>Pendências</h3>
+        <ul class="doc-lista">
+          @for (p of pendencias(); track p) { <li>{{ p }}</li> }
+        </ul>
+      }
+      @if (esclarecidos().length) {
+        <h3>Premissas</h3>
+        <p class="mudo">Assumidas a partir do texto, sem pergunta direta.{{ encerrada() ? '' : ' A reunião de validação deve confirmar.' }}</p>
+        <ul class="doc-lista">
+          @for (e of esclarecidos(); track e.tema) { <li>{{ TEMA_ENTREVISTA[e.tema] }}: {{ e.entendimento }} ({{ origemEntendimento(e) }}, não validada)</li> }
+        </ul>
+      }
+    </section>
+  }
+
+  @if (historico().length) {
+    <section>
+      <h2>Histórico da demanda</h2>
+      <table class="doc-tabela">
+        <thead><tr><th>Quando</th><th>Quem</th><th>O que aconteceu</th></tr></thead>
+        <tbody>
+          @for (h of historico(); track $index) {
+            <tr><td class="doc-codigo">{{ dataHora(h.data) }}</td><td>{{ h.autor }}</td><td>{{ h.texto }}</td></tr>
+          }
+        </tbody>
+      </table>
+    </section>
+  }
+
+  <footer class="mudo">
+    Posição de {{ dataHora(d.atualizadaEm) }}.
+    @if (encerrada()) { Resumo de encerramento de uma demanda avaliada como inviável. }
+    @else if (preliminar()) { Resumo preliminar: o que está marcado como "ainda não validado" é sugestão. }
+    @else { Requisitos, tipo de solução e protótipo validados pela equipe responsável; os pontos entendidos do texto seguem como premissas. }
+    Montado a partir dos registros do NEXUS.
+  </footer>
+</article>

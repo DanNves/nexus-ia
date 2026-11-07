@@ -163,7 +163,7 @@ function passosDetalheDemanda(equipe: boolean): PassoTour[] {
       seletor: '[data-tour="aba-prototipo"]',
       titulo: 'Protótipo',
       texto: equipe
-        ? 'Telas de exemplo montadas pelo simulador de demonstração a partir do tipo de solução. Revise e valide: até lá, elas ficam marcadas como sugestão.'
+        ? 'Telas de exemplo montadas pelo simulador de demonstração a partir do tipo de solução. Depois da solicitação, aprove ou rejeite com motivo, aqui e no tipo de solução (aba Levantamento): até lá, ficam marcados como sugestão.'
         : 'Telas de exemplo de como o seu sistema pode ficar, montadas pelo simulador de demonstração. É uma sugestão ainda não validada; a equipe revisa depois que você enviar a solicitação.',
     },
     {
@@ -186,7 +186,7 @@ function passosDetalheDemanda(equipe: boolean): PassoTour[] {
       id: 'aba-documento',
       seletor: '[data-tour="aba-documento"]',
       titulo: 'Documento',
-      texto: 'O documento de requisitos, montado só com o que foi aprovado: visão geral, solução escolhida, requisitos, protótipo, metodologia e datas. Pode ser impresso.',
+      texto: 'Aqui você extrai o relatório da demanda, para ler ou imprimir. Enquanto faltar algo, ele se chama "Resumo da demanda": mostra o que já existe, os requisitos aprovados até agora e marca o que ainda é sugestão. Vira "Documento de requisitos" quando a demanda é possível, tem metodologia e datas, e a equipe validou os requisitos, o tipo de solução e o protótipo.',
     },
   ];
 }

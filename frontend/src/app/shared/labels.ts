@@ -70,6 +70,19 @@ export const CENARIO: Record<TipoCenario, { nome: string; resumo: string; icone:
   API: { nome: 'API / integração', resumo: 'Conecta sistemas que já existem e troca dados entre eles.', icone: 'plug' },
 };
 
+/** Tema da entrevista (ids do roteiro padrão), como aparece para o usuário. */
+export const TEMA_ENTREVISTA: Readonly<Record<string, string>> = {
+  usuarios: 'Quem vai usar',
+  onde: 'Onde vai ser usado',
+  internet: 'Internet',
+  perifericos: 'Equipamentos',
+  localizacao: 'Localização',
+  frequencia: 'Frequência',
+  resultado: 'Resultado final',
+  integracao: 'Outros sistemas',
+  volume: 'Pessoas ao mesmo tempo',
+};
+
 // ---------- Datas ----------
 
 const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
@@ -78,6 +91,12 @@ export function dataCurta(iso?: string) {
   if (!iso) return '';
   const d = new Date(iso);
   return `${d.getDate()} ${MESES[d.getMonth()]}`;
+}
+
+/** Data com o ano por extenso, para documentos: "5 de novembro de 2026". */
+export function dataCompleta(iso?: string) {
+  if (!iso) return '';
+  return new Date(iso).toLocaleDateString('pt-BR', { day: 'numeric', month: 'long', year: 'numeric' });
 }
 
 export function hora(iso?: string) {

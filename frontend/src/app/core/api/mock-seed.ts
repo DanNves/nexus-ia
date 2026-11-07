@@ -34,7 +34,8 @@ export interface MockDb {
   iaCotaAte?: Record<string, string>;
 }
 
-export const VERSAO_SEED = 3;
+/** 4 (2026-11-06): DEM-012 com o levantamento completo e cenário/protótipo com quem validou (fronteira resumo × documento). */
+export const VERSAO_SEED = 4;
 
 /** Observadores de demonstração (e-mails das contas semeadas no Django): Marina acompanha o portal da Rota Sul;
  *  Rafael acompanha o dashboard de relatórios (aparece para ele na visão de cliente). */
@@ -89,9 +90,19 @@ export function criarSeed(): MockDb {
     { perguntaId: 'resultado', enunciado: 'O que deve acontecer no final?', valores: ['email'], rotulos: ['Enviar um relatório por e-mail'] },
   ];
 
+  const respostasDoisFatores = [
+    { perguntaId: 'usuarios', enunciado: 'Quem vai usar o sistema no dia a dia?', valores: ['externos', 'equipe'], rotulos: ['Clientes ou pacientes', 'Uma equipe interna'] },
+    { perguntaId: 'onde', enunciado: 'Onde as pessoas vão usar?', valores: ['ambos'], rotulos: ['No computador e no celular'] },
+    { perguntaId: 'internet', enunciado: 'Precisa funcionar sem internet?', valores: ['nao'], rotulos: ['Não, sempre haverá internet'] },
+    { perguntaId: 'frequencia', enunciado: 'Com que frequência a tarefa acontece?', valores: ['continuo'], rotulos: ['O tempo todo, ao longo do dia'] },
+    { perguntaId: 'integracao', enunciado: 'Precisa conversar com algum sistema que vocês já usam?', valores: ['sim'], rotulos: ['Sim, com um sistema que já usamos'] },
+    { perguntaId: 'volume', enunciado: 'Quantas pessoas usariam ao mesmo tempo, mais ou menos?', valores: ['muitos'], rotulos: ['Mais de 100'] },
+  ];
+
   const rankAgenda = gerarRanking(respostasAgenda);
   const rankEstoque = gerarRanking(respostasEstoque);
   const rankRelatorio = gerarRanking(respostasRelatorio);
+  const rankDoisFatores = gerarRanking(respostasDoisFatores);
 
   const demandas: Demanda[] = [
     {
@@ -104,8 +115,8 @@ export function criarSeed(): MockDb {
         { id: 'f2', tipo: 'ATA', titulo: 'Ata da reunião com a recepção', conteudo: 'Participantes: Marina, Rafael. A recepção quer ver a agenda do dia em uma tela só. Pacientes devem receber lembrete um dia antes.', criadaEm: dia(-30) },
       ],
       respostas: respostasAgenda, entrevistaConcluida: true,
-      cenario: { estado: 'APROVADO', recomendado: rankAgenda[0].tipo, ranking: rankAgenda, geradoEm: dia(-33) },
-      prototipo: { estado: 'APROVADO', telas: gerarPrototipo('Agendamento online de consultas', 'WEB'), geradoEm: dia(-33) },
+      cenario: { estado: 'APROVADO', recomendado: rankAgenda[0].tipo, ranking: rankAgenda, geradoEm: dia(-33), decididoPor: 'Rafael Lima', decididoEm: dia(-30, 15) },
+      prototipo: { estado: 'APROVADO', versao: 1, telas: gerarPrototipo('Agendamento online de consultas', 'WEB'), geradoEm: dia(-33), decididoPor: 'Rafael Lima', decididoEm: dia(-30, 15) },
       solicitacao: {
         abertaEm: dia(-32),
         viabilidade: { possivel: true, justificativa: 'Escopo claro e integração com o sistema da clínica disponível por API.', decididoPor: 'Rafael Lima', decididoEm: dia(-31) },
@@ -124,6 +135,7 @@ export function criarSeed(): MockDb {
         { data: dia(-33), autor: 'Marina Costa', texto: 'Concluiu a entrevista guiada.' },
         { data: dia(-32), autor: 'Marina Costa', texto: 'Abriu solicitação para a equipe.' },
         { data: dia(-31), autor: 'Rafael Lima', texto: 'Marcou a demanda como possível.' },
+        { data: dia(-30, 15), autor: 'Rafael Lima', texto: 'Validou o tipo de solução "Aplicação web" e o protótipo (versão 1).' },
         { data: dia(-25), autor: 'Ana Ribeiro', texto: 'Definiu a metodologia Scrum e iniciou o desenvolvimento.' },
       ],
     },
@@ -135,7 +147,7 @@ export function criarSeed(): MockDb {
       fontes: [{ id: 'f3', tipo: 'TEXTO', titulo: 'Descrição inicial', conteudo: 'Precisamos saber o que está acabando e dar baixa quando um medicamento sai. A internet da farmácia cai com frequência.', criadaEm: dia(-3) }],
       respostas: respostasEstoque, entrevistaConcluida: true,
       cenario: { estado: 'PROPOSTO', recomendado: rankEstoque[0].tipo, ranking: rankEstoque, geradoEm: dia(-2) },
-      prototipo: { estado: 'PROPOSTO', telas: gerarPrototipo('Controle de estoque da farmácia', 'DESKTOP'), geradoEm: dia(-2) },
+      prototipo: { estado: 'PROPOSTO', versao: 1, telas: gerarPrototipo('Controle de estoque da farmácia', 'DESKTOP'), geradoEm: dia(-2) },
       solicitacao: { abertaEm: dia(-1) },
       requisitos: [],
       historico: [
@@ -152,7 +164,7 @@ export function criarSeed(): MockDb {
       fontes: [{ id: 'f4', tipo: 'TEXTO', titulo: 'Descrição inicial', conteudo: 'As entregas ficam no sistema da transportadora. Precisamos de um resumo diário com atrasos e entregas concluídas.', criadaEm: dia(-9) }],
       respostas: respostasRelatorio, entrevistaConcluida: true,
       cenario: { estado: 'PROPOSTO', recomendado: rankRelatorio[0].tipo, ranking: rankRelatorio, geradoEm: dia(-9) },
-      prototipo: { estado: 'PROPOSTO', telas: gerarPrototipo('Relatório noturno de entregas', 'JOB'), geradoEm: dia(-9) },
+      prototipo: { estado: 'PROPOSTO', versao: 1, telas: gerarPrototipo('Relatório noturno de entregas', 'JOB'), geradoEm: dia(-9) },
       solicitacao: {
         abertaEm: dia(-8),
         viabilidade: { possivel: true, justificativa: 'O sistema da transportadora exporta os dados em CSV.', decididoPor: 'Rafael Lima', decididoEm: dia(-6) },
@@ -192,11 +204,32 @@ export function criarSeed(): MockDb {
       descricao: 'Aumentar a segurança do login do Portal de Atendimento com um segundo fator.',
       estado: 'ENTREGUE', prioridade: 'ALTA', solicitanteId: 'p5', responsavelId: 'p3',
       criadaEm: dia(-120), atualizadaEm: dia(-40), solucaoId: 's1',
-      fontes: [], respostas: [], entrevistaConcluida: true,
+      // Trilha da demonstração (CLAUDE.md §22): DEM-012 → REQ-014 → VER-120 → CH-028 → KB-007. Levantamento completo,
+      // tudo validado pela equipe: o relatório sai como "Documento de requisitos".
+      fontes: [{ id: 'f7', tipo: 'TEXTO', titulo: 'Descrição inicial', conteudo: 'Os clientes da Rota Sul entram no portal só com usuário e senha. Queremos um segundo passo no login, com código, e um jeito seguro de recuperar a senha.', criadaEm: dia(-120) }],
+      respostas: respostasDoisFatores, entrevistaConcluida: true,
+      cenario: { estado: 'APROVADO', recomendado: rankDoisFatores[0].tipo, ranking: rankDoisFatores, geradoEm: dia(-119), decididoPor: 'Rafael Lima', decididoEm: dia(-115) },
+      prototipo: { estado: 'APROVADO', versao: 1, telas: gerarPrototipo('Autenticação em dois fatores', rankDoisFatores[0].tipo), geradoEm: dia(-119), decididoPor: 'Rafael Lima', decididoEm: dia(-115) },
+      solicitacao: {
+        abertaEm: dia(-118),
+        viabilidade: { possivel: true, justificativa: 'O portal já tem envio de e-mail; o segundo fator cabe na versão 1.2.0.', decididoPor: 'Rafael Lima', decididoEm: dia(-117) },
+        reuniao: { eventoId: 'e9', data: dia(-115, 10), pauta: 'Validar o fluxo do código de verificação e da recuperação de senha.' },
+        planejamento: { metodologia: 'Scrum', inicio: dia(-105), previsao: dia(-45) },
+      },
       requisitos: [
+        { id: 'r8', codigo: 'REQ-013', tipo: 'RF', titulo: 'Código de verificação no login', descricao: 'Depois da senha, o usuário informa um código enviado por e-mail, válido por 10 minutos.', estado: 'APROVADO', decididoPor: 'Rafael Lima', decididoEm: dia(-110) },
         { id: 'r9', codigo: 'REQ-014', tipo: 'RF', titulo: 'Recuperação de senha', descricao: 'O usuário recupera a senha por e-mail com código de verificação.', estado: 'APROVADO', decididoPor: 'Rafael Lima', decididoEm: dia(-110) },
       ],
-      historico: [{ data: dia(-40), autor: 'Ana Ribeiro', texto: 'Publicou a versão 1.2.0.' }],
+      historico: [
+        { data: dia(-120), autor: 'Carlos Mendes', texto: 'Criou a demanda.' },
+        { data: dia(-119), autor: 'Carlos Mendes', texto: 'Concluiu a entrevista guiada.' },
+        { data: dia(-118), autor: 'Carlos Mendes', texto: 'Abriu solicitação para a equipe.' },
+        { data: dia(-117), autor: 'Rafael Lima', texto: 'Marcou a demanda como possível.' },
+        { data: dia(-115), autor: 'Rafael Lima', texto: 'Validou o tipo de solução "Aplicação web" e o protótipo (versão 1).' },
+        { data: dia(-110), autor: 'Rafael Lima', texto: 'Aprovou REQ-013 e REQ-014.' },
+        { data: dia(-105), autor: 'Ana Ribeiro', texto: 'Definiu a metodologia Scrum e as datas.' },
+        { data: dia(-40), autor: 'Ana Ribeiro', texto: 'Publicou a versão 1.2.0.' },
+      ],
     },
   ];
 
@@ -220,6 +253,7 @@ export function criarSeed(): MockDb {
     { id: 'e6', titulo: 'Entrega prevista — Agenda Bem Viver v1.0', tipo: 'ENTREGA', inicio: dia(20, 12), demandaId: 'd14', participantes: ['p1', 'p6'] },
     { id: 'e7', titulo: 'Prazo — testes com a recepção', tipo: 'PRAZO', inicio: dia(14, 18), demandaId: 'd14', participantes: ['p6'] },
     { id: 'e8', titulo: 'Retrospectiva da sprint 2', tipo: 'ITERACAO', inicio: dia(-7, 16), demandaId: 'd14', participantes: ['p2', 'p3', 'p6'] },
+    { id: 'e9', titulo: 'Validação de regras — dois fatores', tipo: 'REUNIAO', inicio: dia(-115, 10), fim: dia(-115, 11), demandaId: 'd12', participantes: ['p5', 'p2'], local: 'Videochamada' },
   ];
 
   const solucoes: Solucao[] = [
