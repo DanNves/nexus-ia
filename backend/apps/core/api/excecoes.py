@@ -20,14 +20,19 @@ MENSAGENS = {
 }
 
 
+def _textos(erros) -> list[str]:
+    """Achata erros aninhados (ListField devolve por índice) sem repetir a mesma frase."""
+    if isinstance(erros, dict):
+        erros = list(erros.values())
+    if not isinstance(erros, list):
+        return [normalizar(erros)]
+    return list(dict.fromkeys(texto for item in erros for texto in _textos(item)))
+
+
 def _campos(detalhe) -> dict[str, list[str]]:
     if not isinstance(detalhe, dict):
         return {}
-    campos = {}
-    for campo, erros in detalhe.items():
-        lista = erros if isinstance(erros, list) else [erros]
-        campos[campo] = [normalizar(e) for e in lista if not isinstance(e, dict)]
-    return campos
+    return {campo: _textos(erros) for campo, erros in detalhe.items()}
 
 
 def tratar_excecao(exc, context):

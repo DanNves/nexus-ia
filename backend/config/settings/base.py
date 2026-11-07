@@ -44,6 +44,7 @@ INSTALLED_APPS = [
     'apps.core',
     'apps.contas',
     'apps.ia',
+    'apps.planejamento',
 ]
 
 MIDDLEWARE = [

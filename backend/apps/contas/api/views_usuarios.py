@@ -30,7 +30,8 @@ class UsuariosView(APIView):
         d = serializer.validated_data
         novo = usuarios.criar(
             ator=request.user, username=d['usuario'], nome=d['nome'], email=d['email'],
-            organizacao=d.get('organizacao', ''), perfil=d['perfil'], admin=d['admin'], senha=d['senha'],
+            organizacao=d.get('organizacao', ''), perfil=d['perfil'], funcao=d['funcao'], admin=d['admin'],
+            senha=d['senha'],
         )
         return Response(UsuarioGestaoSerializer(novo).data, status=status.HTTP_201_CREATED)
 

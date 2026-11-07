@@ -1,31 +1,43 @@
-"""Cria/atualiza os usuários de demonstração pedidos pelo autor (CLAUDE.md §22).
+"""Cria/atualiza os usuários de demonstração pedidos pelo autor (CLAUDE.md §22) e a equipe deles.
 
 Credenciais FRACAS e públicas ("123"): só para demonstração em localhost.
-Idempotente: rodar de novo restaura senha, perfil e dados dos dois usuários.
+Idempotente: rodar de novo restaura senha, perfil, função e dados das contas e a composição da equipe.
 """
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
-from apps.contas.domain.perfis import Perfil
+from apps.contas.domain.perfis import Funcao, Perfil
+from apps.contas.models import Equipe
+from apps.core.domain.nomes import chave_de_nome
 
 SENHA_DEMO = '123'
 
 USUARIOS_DEMO = [
     {
-        'username': 'EquipeAdmin', 'nome': 'Rafael Lima', 'organizacao': 'Equipe NEXUS',
-        'email': 'equipe@nexus.local', 'perfil': Perfil.EQUIPE, 'is_staff': True, 'is_superuser': True,
+        'username': 'Admin', 'nome': 'Ana Ribeiro', 'organizacao': 'Equipe NEXUS', 'email': 'admin@nexus.local',
+        'perfil': Perfil.EQUIPE, 'funcao': '', 'is_staff': True, 'is_superuser': True,
     },
     {
-        'username': 'Usuario', 'nome': 'Marina Costa', 'organizacao': 'Clínica Bem Viver',
-        'email': 'usuario@nexus.local', 'perfil': Perfil.CLIENTE, 'is_staff': False, 'is_superuser': False,
+        'username': 'EquipeAdmin', 'nome': 'Rafael Lima', 'organizacao': 'Equipe NEXUS', 'email': 'equipe@nexus.local',
+        'perfil': Perfil.EQUIPE, 'funcao': Funcao.LIDER, 'is_staff': True, 'is_superuser': True,
+    },
+    {
+        'username': 'Dev', 'nome': 'Júlia Santos', 'organizacao': 'Equipe NEXUS', 'email': 'dev@nexus.local',
+        'perfil': Perfil.EQUIPE, 'funcao': Funcao.DEV, 'is_staff': False, 'is_superuser': False,
+    },
+    {
+        'username': 'Usuario', 'nome': 'Marina Costa', 'organizacao': 'Clínica Bem Viver', 'email': 'usuario@nexus.local',
+        'perfil': Perfil.CLIENTE, 'funcao': '', 'is_staff': False, 'is_superuser': False,
     },
 ]
 
+EQUIPE_DEMO = {'nome': 'Desenvolvimento', 'descricao': 'Equipe de demonstração.', 'lideres': ['EquipeAdmin'], 'devs': ['Dev']}
+
 
 class Command(BaseCommand):
-    help = 'Cria/atualiza os usuários de demonstração (EquipeAdmin e Usuario, senha 123). Só com DEBUG=True.'
+    help = 'Cria/atualiza as contas de demonstração (Admin, EquipeAdmin, Dev e Usuario, senha 123) e a equipe. Só com DEBUG=True.'
 
     def add_arguments(self, parser):
         parser.add_argument('--forcar', action='store_true',
@@ -38,6 +50,7 @@ class Command(BaseCommand):
 
         Usuario = get_user_model()
         with transaction.atomic():
+            contas = {}
             for dados in USUARIOS_DEMO:
                 dados = dict(dados)
                 username = dados.pop('username')
@@ -53,7 +66,16 @@ class Command(BaseCommand):
                 usuario.is_active = True
                 usuario.set_password(SENHA_DEMO)  # fora dos validadores de propósito: só no seed
                 usuario.save()
+                contas[username] = usuario
                 self.stdout.write(f'{"criado" if criado else "atualizado"}: {username} ({usuario.perfil})')
+
+            equipe, _ = Equipe.objects.update_or_create(
+                nome_chave=chave_de_nome(EQUIPE_DEMO['nome']),
+                defaults={'nome': EQUIPE_DEMO['nome'], 'descricao': EQUIPE_DEMO['descricao'], 'ativa': True},
+            )
+            equipe.lideres.set(contas[nome] for nome in EQUIPE_DEMO['lideres'])
+            equipe.devs.set(contas[nome] for nome in EQUIPE_DEMO['devs'])
+            self.stdout.write(f'equipe: {equipe.nome}')
 
         self.stdout.write(self.style.WARNING(
             'Credenciais de DEMONSTRAÇÃO (senha "123"). Não use em ambiente acessível por outras pessoas.'))

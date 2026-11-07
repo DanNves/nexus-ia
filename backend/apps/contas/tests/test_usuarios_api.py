@@ -56,7 +56,7 @@ class GestaoUsuariosTests(APITestCase):
         resp = self.client.get(self.lista)
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         self.assertEqual(len(resp.data), 3)
-        self.assertEqual(set(resp.data[0]), {'id', 'usuario', 'nome', 'email', 'organizacao', 'perfil', 'admin', 'ativo', 'ultimoAcesso', 'criadoEm'})
+        self.assertEqual(set(resp.data[0]), {'id', 'usuario', 'nome', 'email', 'organizacao', 'perfil', 'funcao', 'admin', 'ativo', 'ultimoAcesso', 'criadoEm'})
 
     def test_filtros(self):
         self.entrar(self.admin)

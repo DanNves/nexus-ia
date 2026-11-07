@@ -8,6 +8,7 @@ urlpatterns = [
     path('admin/', admin.site.urls),
     path('api/v1/', include('apps.contas.api.urls')),
     path('api/v1/', include('apps.ia.api.urls')),
+    path('api/v1/', include('apps.planejamento.api.urls')),
     # Sempre por último: qualquer /api/ sem rota responde 404 em JSON, mesmo com DEBUG=True.
     re_path(r'^api/', erros.rota_api_inexistente),
 ]

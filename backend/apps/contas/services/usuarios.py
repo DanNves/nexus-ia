@@ -7,14 +7,14 @@ from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
 from django.db.models import Q, QuerySet
 
-from apps.contas.domain.perfis import Perfil, conflito_consigo_mesmo, conflito_de_acesso
-from apps.contas.services import sessoes
+from apps.contas.domain.perfis import Perfil, conflito_consigo_mesmo, conflito_de_acesso, conflito_de_funcao
+from apps.contas.services import equipes, sessoes
 from apps.core.excecoes import ErroNegocio
 from apps.core.services import auditoria
 
 Usuario = get_user_model()
 
-CAMPOS_ALTERAVEIS = ('nome', 'email', 'organizacao', 'perfil', 'admin', 'ativo')
+CAMPOS_ALTERAVEIS = ('nome', 'email', 'organizacao', 'perfil', 'funcao', 'admin', 'ativo')
 
 
 def listar(*, busca: str = '', perfil: str = '', ativo: bool | None = None) -> QuerySet:
@@ -37,10 +37,14 @@ def obter(usuario_id) -> Usuario:
 
 
 @transaction.atomic
-def criar(*, ator, username: str, nome: str, email: str, organizacao: str, perfil: str, admin: bool, senha: str) -> Usuario:
+def criar(*, ator, username: str, nome: str, email: str, organizacao: str, perfil: str, funcao: str, admin: bool,
+          senha: str) -> Usuario:
     if (erro := conflito_de_acesso(perfil=perfil, admin=admin)):
         raise ErroNegocio(erro, status=400, campos={'admin': [erro]})
-    usuario = Usuario(username=username, nome=nome, email=email, organizacao=organizacao, perfil=perfil, is_staff=admin)
+    if (erro := conflito_de_funcao(perfil=perfil, funcao=funcao)):
+        raise ErroNegocio(erro, status=400, campos={'funcao': [erro]})
+    usuario = Usuario(username=username, nome=nome, email=email, organizacao=organizacao, perfil=perfil, funcao=funcao,
+                      is_staff=admin)
     usuario.set_password(senha)
     try:
         with transaction.atomic():
@@ -48,7 +52,7 @@ def criar(*, ator, username: str, nome: str, email: str, organizacao: str, perfi
     except IntegrityError:
         raise ErroNegocio('Este nome de usuário ou e-mail já está em uso.', status=400) from None
     auditoria.registrar(ator=ator, acao='USUARIO_CRIADO', entidade_tipo='usuario', entidade_id=usuario.id,
-                        dados={'perfil': perfil, 'admin': admin})
+                        dados={'perfil': perfil, 'funcao': funcao, 'admin': admin})
     return usuario
 
 
@@ -62,11 +66,16 @@ def alterar(*, ator, usuario: Usuario, dados: dict) -> Usuario:
         raise ErroNegocio(erro, status=400, campos={'admin': [erro]})
     if usuario.pk == ator.pk and (erro := conflito_consigo_mesmo(perfil=novo['perfil'], admin=novo['admin'], ativo=novo['ativo'])):
         raise ErroNegocio(erro, status=400)
+    if (erro := conflito_de_funcao(perfil=novo['perfil'], funcao=novo['funcao'])):
+        raise ErroNegocio(erro, status=400, campos={'funcao': [erro]})
+    if (campos := equipes.conflitos_de_membro(usuario, funcao=novo['funcao'], ativo=novo['ativo'])):
+        raise ErroNegocio(next(iter(campos.values()))[0], status=400, campos=campos)
 
     usuario.nome = novo['nome']
     usuario.email = novo['email']
     usuario.organizacao = novo['organizacao']
     usuario.perfil = novo['perfil']
+    usuario.funcao = novo['funcao']
     usuario.is_staff = novo['admin']
     usuario.is_active = novo['ativo']
     try:
@@ -75,7 +84,7 @@ def alterar(*, ator, usuario: Usuario, dados: dict) -> Usuario:
     except IntegrityError:
         raise ErroNegocio('Já existe uma conta com este e-mail.', status=400, campos={'email': ['Já existe uma conta com este e-mail.']}) from None
 
-    mudancas = {campo: {'de': antes[campo], 'para': novo[campo]} for campo in CAMPOS_ALTERAVEIS if antes[campo] != novo[campo]}
+    mudancas = auditoria.diferencas(antes, novo)
     if mudancas:
         auditoria.registrar(ator=ator, acao='USUARIO_ALTERADO', entidade_tipo='usuario', entidade_id=usuario.id, dados=mudancas)
     if {'perfil', 'admin', 'ativo'} & mudancas.keys():
@@ -95,5 +104,5 @@ def redefinir_senha(*, ator, usuario: Usuario, senha: str) -> None:
 def _estado(usuario: Usuario) -> dict:
     return {
         'nome': usuario.nome, 'email': usuario.email, 'organizacao': usuario.organizacao,
-        'perfil': usuario.perfil, 'admin': usuario.is_staff, 'ativo': usuario.is_active,
+        'perfil': usuario.perfil, 'funcao': usuario.funcao, 'admin': usuario.is_staff, 'ativo': usuario.is_active,
     }
