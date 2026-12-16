@@ -4,7 +4,7 @@ from django.contrib.auth import get_user_model, password_validation
 from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
 
-from apps.contas.domain.perfis import Perfil
+from apps.contas.domain.perfis import Funcao, Perfil
 from apps.contas.services import contas
 
 USERNAME_RE = re.compile(r'^[A-Za-z0-9_.-]{3,30}$')
@@ -17,13 +17,15 @@ class UsuarioSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = get_user_model()
-        fields = ['id', 'usuario', 'nome', 'email', 'organizacao', 'perfil', 'admin']
+        fields = ['id', 'usuario', 'nome', 'email', 'organizacao', 'perfil', 'funcao', 'admin']
         read_only_fields = fields
 
 
 # ---------- Gestão de usuários (somente administrador) ----------
 
 MENSAGEM_PERFIL = 'Escolha Cliente ou Equipe.'
+MENSAGEM_FUNCAO = 'Escolha Líder, Dev ou nenhuma função.'
+FUNCOES = [f.value for f in Funcao]
 
 
 class UsuarioGestaoSerializer(serializers.ModelSerializer):
@@ -35,7 +37,7 @@ class UsuarioGestaoSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = get_user_model()
-        fields = ['id', 'usuario', 'nome', 'email', 'organizacao', 'perfil', 'admin', 'ativo', 'ultimoAcesso', 'criadoEm']
+        fields = ['id', 'usuario', 'nome', 'email', 'organizacao', 'perfil', 'funcao', 'admin', 'ativo', 'ultimoAcesso', 'criadoEm']
         read_only_fields = fields
 
 
@@ -62,6 +64,8 @@ class CriarUsuarioSerializer(serializers.Serializer):
     organizacao = serializers.CharField(max_length=120, required=False, allow_blank=True, default='')
     perfil = serializers.ChoiceField(choices=[p.value for p in Perfil], error_messages={
         'invalid_choice': MENSAGEM_PERFIL, 'required': MENSAGEM_PERFIL})
+    funcao = serializers.ChoiceField(choices=FUNCOES, required=False, allow_blank=True, default='',
+                                     error_messages={'invalid_choice': MENSAGEM_FUNCAO})
     admin = serializers.BooleanField(required=False, default=False)
     senha = serializers.CharField(write_only=True, max_length=128, trim_whitespace=False, error_messages={
         'blank': 'Defina uma senha inicial.', 'required': 'Defina uma senha inicial.'})
@@ -99,6 +103,8 @@ class AlterarUsuarioSerializer(serializers.Serializer):
         'invalid': 'Informe um e-mail válido.', 'blank': 'Informe o e-mail.'})
     organizacao = serializers.CharField(max_length=120, required=False, allow_blank=True)
     perfil = serializers.ChoiceField(choices=[p.value for p in Perfil], required=False, error_messages={'invalid_choice': MENSAGEM_PERFIL})
+    funcao = serializers.ChoiceField(choices=FUNCOES, required=False, allow_blank=True,
+                                     error_messages={'invalid_choice': MENSAGEM_FUNCAO})
     admin = serializers.BooleanField(required=False)
     ativo = serializers.BooleanField(required=False)
 
@@ -119,6 +125,56 @@ class SenhaUsuarioSerializer(serializers.Serializer):
 
     def validate_senha(self, valor):
         return _validar_senha(valor, self.context['usuario'])
+
+
+# ---------- Equipes ----------
+
+LIMITE_MEMBROS = 200
+MENSAGEM_SEM_LIDER = 'Escolha pelo menos um líder.'
+MENSAGEM_IDS = 'Envie uma lista de identificadores válidos.'
+
+
+def _lista_de_ids(*, error_messages=None, **opcoes) -> serializers.ListField:
+    return serializers.ListField(child=serializers.UUIDField(error_messages={'invalid': MENSAGEM_IDS}), max_length=LIMITE_MEMBROS,
+                                 error_messages={'not_a_list': MENSAGEM_IDS, **(error_messages or {})}, **opcoes)
+
+
+class ResumoSerializer(serializers.Serializer):
+    """`{id, nome}` de uma pessoa ou equipe citada em outro registro."""
+
+    id = serializers.UUIDField(read_only=True)
+    nome = serializers.CharField(read_only=True)
+
+
+class EquipeSerializer(serializers.Serializer):
+    id = serializers.UUIDField(read_only=True)
+    nome = serializers.CharField(read_only=True)
+    descricao = serializers.CharField(read_only=True)
+    ativa = serializers.BooleanField(read_only=True)
+    lideres = ResumoSerializer(many=True, read_only=True)
+    devs = ResumoSerializer(many=True, read_only=True)
+    criadaEm = serializers.DateTimeField(source='criado_em', read_only=True)
+
+
+class EquipeEntradaSerializer(serializers.Serializer):
+    """POST exige `nome` e `lideres`; no PATCH use `partial=True`. As regras de negócio ficam no serviço."""
+
+    nome = serializers.CharField(max_length=120, error_messages={
+        'blank': 'Informe o nome da equipe.', 'required': 'Informe o nome da equipe.'})
+    descricao = serializers.CharField(max_length=500, required=False, allow_blank=True, default='')
+    lideres = _lista_de_ids(error_messages={'required': MENSAGEM_SEM_LIDER, 'null': MENSAGEM_SEM_LIDER})
+    devs = _lista_de_ids(required=False, default=list)
+    ativa = serializers.BooleanField(required=False)
+
+
+class DevSerializer(serializers.Serializer):
+    id = serializers.UUIDField(read_only=True)
+    nome = serializers.CharField(read_only=True)
+    equipes = ResumoSerializer(source='equipes_ativas', many=True, read_only=True)
+
+
+class FiltroDevsSerializer(serializers.Serializer):
+    equipe = serializers.UUIDField(required=False, error_messages={'invalid': 'Equipe inválida.'})
 
 
 class RegistroSerializer(serializers.Serializer):

@@ -1,5 +1,6 @@
 // Backend HÍBRIDO. Intercepta /api/v1/* e responde o domínio (demandas, chamados...) como o Django responderia.
-// Passam direto para o Django real (proxy do ng serve): /auth/*, /me, /ia/*, /usuarios* e /jobs/:id de jobs reais.
+// Passam direto para o Django real (proxy do ng serve): /auth/*, /me, /ia/*, /usuarios*, /equipes*, /devs, /metodologias*
+// e /jobs/:id de jobs reais. O vínculo de devs à demanda e o planejamento conferem devs e metodologias no Django.
 // Requisitos, sugestão de suporte e as rodadas da entrevista usam a IA real: o mock monta a entrada, cria o job no
 // Django (POST /ia/jobs) e aplica o resultado no "banco" local quando o polling recebe CONCLUIDO.
 // A entrevista cai no roteiro padrão (mock-ia.ts, BANCO) quando a IA falha ou a cota acaba (mock-entrevista.ts).
@@ -9,18 +10,19 @@ import { HttpErrorResponse, HttpEvent, HttpHandlerFn, HttpInterceptorFn, HttpReq
 import { inject } from '@angular/core';
 import { Observable, catchError, defaultIfEmpty, delay, dematerialize, filter, forkJoin, isObservable, map, materialize, of, switchMap, throwError } from 'rxjs';
 import {
-  Atividade, Chamado, Conhecimento, Demanda, EstadoAtividade, Evento, FilaResumo, Indicadores, ItemHistorico, Job, Notificacao, Pendencia, Perfil, Pessoa, Prioridade,
+  Atividade, Chamado, Conhecimento, Demanda, Dev, Equipe, EstadoAtividade, Funcao, Metodologia, Evento, FilaResumo, Indicadores, ItemHistorico, Job, Notificacao, Pendencia, Perfil, Pessoa, Prioridade,
   Requisito, ResultadoBusca, RespostaRodada, Solucao, StatusIa, TipoEvento, VisaoGeral,
 } from './models';
 import { MockDb, NotificacaoMock, OBSERVADORES_SEED, VERSAO_SEED, criarSeed } from './mock-seed';
 import { gerarPrototipo, gerarRanking, gerarSugestao, nomeCenario } from './mock-ia';
 import {
-  LIMITE_NECESSIDADE, MOTIVO_ROTEIRO, aplicarRodadaIa, assinatura, cortar, garantirEstado, iniciarRoteiro, montarEntrada,
-  perguntaDa, proximaDaEntrevista, proximaRodada, registrarResposta, truncarTextos,
+  LIMITE_NECESSIDADE, MOTIVO_ROTEIRO, aplicarRodadaIa, assinatura, confirmarEntendido, cortar, garantirEstado, iniciarRoteiro, montarEntrada,
+  perguntaDa, precisaConfirmarEntendido, proximaDaEntrevista, proximaRodada, reabrirTema, registrarResposta, retirarForaDoEscopo, truncarTextos,
 } from './mock-entrevista';
 import { AuthService, Usuario } from '../auth/auth.service';
 import { SessionService, pessoaIdDe } from '../session.service';
-import { ETAPAS, etapaAtual } from '../../shared/labels';
+import { ETAPAS, TEMA_ENTREVISTA, etapaAtual } from '../../shared/labels';
+import { contar, faltamParaDocumento, historicoPublico, indefinicaoCenario } from '../../shared/relatorio';
 
 const CHAVE = 'nexus.mockdb';
 
@@ -179,6 +181,15 @@ function criarJobIa(ctx: Ctx, tarefa: TarefaIa, alvoTipo: 'demanda' | 'chamado',
   );
 }
 
+/** GET numa rota real do Django com o Bearer da requisição original (devs, equipes, metodologias). */
+function lerDoDjango<T>(ctx: Ctx, caminho: string): Observable<T> {
+  const req = new HttpRequest('GET', `${PREFIXO}${caminho}`, { headers: ctx.req.headers, withCredentials: ctx.req.withCredentials });
+  return ctx.next(req).pipe(
+    filter((ev): ev is HttpResponse<T> => ev instanceof HttpResponse),
+    map((res) => res.body as T),
+  );
+}
+
 interface ResultadoRequisitos { requisitos?: { tipo?: unknown; titulo?: unknown; descricao?: unknown }[] }
 interface ResultadoSugestao {
   categoria?: unknown; causa?: unknown; procedimento?: unknown; confianca?: unknown;
@@ -211,9 +222,19 @@ function aplicarEntrevista(p: PendenciaIa, job: Job) {
     iniciarRoteiro(d, p.rodada, MOTIVO_ROTEIRO.falhou);
   } else {
     const modelo = job.modelo || 'modelo não informado';
+    // Temas já lidos em rodadas anteriores não contam de novo (QA 16).
+    const jaLidos = new Set((d.entrevista?.rodadas ?? []).filter((r) => r.numero < p.rodada!).flatMap((r) => r.esclarecido ?? []).map((e) => e.tema));
     const n = aplicarRodadaIa(d, p.rodada, job.resultado, !!p.real, modelo);
     const autor = p.real ? `IA (${modelo})` : 'Simulador de demonstração';
-    d.historico.push({ data: agora(), autor, texto: `${p.real ? `A IA (${modelo})` : 'O simulador de demonstração'} preparou ${n} perguntas (rodada ${p.rodada}).` });
+    const quem = p.real ? `A IA (${modelo})` : 'O simulador de demonstração';
+    if (n === null) {
+      d.historico.push({ data: agora(), autor, texto: `${quem} indicou que o texto não descreve uma necessidade de software (rodada ${p.rodada}).` });
+    } else {
+      const lidos = (d.entrevista?.rodadas.at(-1)?.esclarecido ?? []).filter((e) => !jaLidos.has(e.tema)).length;
+      const doTexto = lidos ? `, depois de reconhecer ${contar(lidos, 'ponto', 'pontos')} no texto` : '';
+      const preparou = n ? `preparou ${contar(n, 'pergunta', 'perguntas')}` : 'não precisou de mais perguntas';
+      d.historico.push({ data: agora(), autor, texto: `${quem} ${preparou} (rodada ${p.rodada})${doTexto}.` });
+    }
   }
   d.atualizadaEm = agora();
 }
@@ -235,7 +256,10 @@ function aplicarRequisitos(demandaId: string, r: ResultadoRequisitos | undefined
     }));
   // Aprovados e rejeitados (com motivo) ficam; só as sugestões ainda não decididas são substituídas.
   d.requisitos = [...d.requisitos.filter((x) => x.estado !== 'PROPOSTO'), ...novos];
-  registrar(d, ctx, `A IA (${modelo}) sugeriu ${novos.length} requisitos para validação.`);
+  // `requisitos: []` é resposta válida (texto sem necessidade de software, contrato de 2026-11-06).
+  registrar(d, ctx, novos.length
+    ? `A IA (${modelo}) sugeriu ${contar(novos.length, 'requisito', 'requisitos')} para validação.`
+    : `A IA (${modelo}) não sugeriu requisitos novos.`);
 }
 
 function aplicarSugestao(chamadoId: string, r: ResultadoSugestao | undefined, modelo: string) {
@@ -264,6 +288,10 @@ function aplicarSugestao(chamadoId: string, r: ResultadoSugestao | undefined, mo
 interface Ctx {
   perfil: Perfil;
   userId: string;
+  /** Id da conta no Django (igual ao das rotas reais /devs e /equipes); `userId` é o id da pessoa nos registros. */
+  contaId: string;
+  admin: boolean;
+  funcao: Funcao;
   nome: string;
   /** E-mail da conta (minúsculo): vincula a pessoa às soluções em que foi colocada como observadora. */
   email: string;
@@ -333,7 +361,7 @@ const REGRAS: { [K in TipoAlvo]: (ctx: Ctx, r: Alvos[K]) => boolean } = {
   // Atividades são o quadro interno da equipe.
   atividade: (ctx) => ehEquipe(ctx),
   pessoa: (ctx, p) => ehEquipe(ctx) || p.id === ctx.userId || (p.perfil === 'EQUIPE' && equipeEnvolvida(ctx).has(p.id)),
-  notificacao: (ctx, n) => !!n.para.perfis?.includes(ctx.perfil) || !!n.para.usuarios?.includes(ctx.userId)
+  notificacao: (ctx, n) => !!n.para.perfis?.includes(ctx.perfil) || !!n.para.usuarios?.includes(ctx.userId) || !!n.para.usuarios?.includes(ctx.contaId)
     || (!!ctx.email && !!n.para.emails?.includes(ctx.email)),
   job: (ctx, j) => ehDono(ctx, j.donoId),
 };
@@ -369,9 +397,22 @@ function demanda(ctx: Ctx, id: string): Demanda {
 // ---------- Serialização para o CLIENTE (CLAUDE.md §3: conteúdo da IA sem validação não vai para o cliente) ----------
 // Aplicada num ponto só (saída do responder) a toda demanda/chamado de qualquer rota: detalhe, listas, visão geral, fila.
 
-/** Histórico que revela a validação interna (sugestões da IA, rejeições) não vai para o cliente. */
-function historicoPublico(h: ItemHistorico[]): ItemHistorico[] {
-  return h.filter((i) => !/^IA\b/.test(i.autor) && !/\bIA\b|^Rejeitou\b/.test(i.texto));
+// O histórico público (sem a validação interna) é `historicoPublico`, em shared/relatorio.ts: o relatório usa o mesmo.
+
+/** "Resumo da demanda" × "Documento de requisitos": a regra fica aqui, no servidor, sobre a demanda completa. */
+const relatorioDa = (d: Demanda): NonNullable<Demanda['relatorio']> => {
+  const faltam = faltamParaDocumento(d);
+  return { documento: !faltam.length, faltam };
+};
+
+/**
+ * Cenário e protótipo para o cliente: a validação é interna. Rejeitado aparece como ainda não validado, sem motivo,
+ * sem autor e sem as rejeições anteriores; aprovado mostra quem aprovou e quando.
+ */
+function artefatoParaCliente<T extends NonNullable<Demanda['cenario'] | Demanda['prototipo']>>(a: T | undefined): T | undefined {
+  if (!a) return a;
+  const { motivoRejeicao: _m, rejeicoes: _r, decididoPor, decididoEm, ...resto } = a;
+  return (a.estado === 'APROVADO' ? { ...resto, decididoPor, decididoEm } : { ...resto, estado: 'PROPOSTO' }) as T;
 }
 
 function demandaParaCliente(d: Demanda): Demanda {
@@ -380,7 +421,10 @@ function demandaParaCliente(d: Demanda): Demanda {
     // Só requisitos aprovados, sem campos internos da validação.
     requisitos: d.requisitos.filter((r) => r.estado === 'APROVADO')
       .map(({ id, codigo, tipo, titulo, descricao, estado, decididoPor, decididoEm }) => ({ id, codigo, tipo, titulo, descricao, estado, decididoPor, decididoEm })),
+    cenario: artefatoParaCliente(d.cenario),
+    prototipo: artefatoParaCliente(d.prototipo),
     historico: historicoPublico(d.historico),
+    relatorio: relatorioDa(d),
   };
 }
 
@@ -392,14 +436,20 @@ function chamadoParaCliente(c: Chamado): Chamado {
 const pareceDemanda = (v: Record<string, unknown>) => 'requisitos' in v && 'respostas' in v && 'solicitanteId' in v;
 const pareceChamado = (v: Record<string, unknown>) => 'versaoId' in v && 'solicitanteId' in v && 'historico' in v;
 
-/** Percorre a resposta (já clonada) e troca cada demanda/chamado pela versão do cliente. */
-function paraCliente(valor: unknown): unknown {
-  if (Array.isArray(valor)) return valor.map(paraCliente);
+/**
+ * Percorre a resposta (já clonada). Cliente: troca cada demanda/chamado pela versão dele. Equipe: o registro completo,
+ * com o `relatorio` calculado. A conta é feita sobre a demanda completa nos dois casos.
+ */
+function serializar(valor: unknown, equipe: boolean): unknown {
+  if (Array.isArray(valor)) return valor.map((x) => serializar(x, equipe));
   if (!valor || typeof valor !== 'object') return valor;
   const v = valor as Record<string, unknown>;
-  if (pareceDemanda(v)) return demandaParaCliente(v as unknown as Demanda);
-  if (pareceChamado(v)) return chamadoParaCliente(v as unknown as Chamado);
-  return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, paraCliente(x)]));
+  if (pareceDemanda(v)) {
+    const d = v as unknown as Demanda;
+    return equipe ? { ...d, relatorio: relatorioDa(d) } : demandaParaCliente(d);
+  }
+  if (pareceChamado(v)) return equipe ? v : chamadoParaCliente(v as unknown as Chamado);
+  return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, serializar(x, equipe)]));
 }
 
 /** Pessoa como o usuário pode vê-la: o cliente não recebe a organização de outras pessoas. */
@@ -480,7 +530,7 @@ rota('GET', '/visao-geral', (ctx) => {
   // Quem abriu a demanda responde a entrevista, seja cliente ou equipe.
   const minhas = demandas.filter((d) => ehDono(ctx, d.solicitanteId));
   minhas.filter((d) => d.estado === 'EM_LEVANTAMENTO' || d.estado === 'RASCUNHO').forEach((d) =>
-    pendencias.push({ id: d.id, tipo: 'demanda', texto: `Continue a entrevista de "${d.nome}"`, detalhe: `${d.respostas.length} perguntas respondidas`, acao: 'Continuar', link: `/demandas/${d.id}/levantamento` }));
+    pendencias.push({ id: d.id, tipo: 'demanda', texto: `Continue a entrevista de "${d.nome}"`, detalhe: `${contar(d.respostas.length, 'pergunta respondida', 'perguntas respondidas')}`, acao: 'Continuar', link: `/demandas/${d.id}/levantamento` }));
   minhas.filter((d) => d.estado === 'STAND_BY').forEach((d) =>
     pendencias.push({ id: d.id, tipo: 'demanda', texto: `"${d.nome}" está em stand-by`, detalhe: 'Retome quando quiser enviar para a equipe', acao: 'Abrir', link: `/demandas/${d.id}` }));
   if (ctx.perfil === 'EQUIPE') {
@@ -488,7 +538,12 @@ rota('GET', '/visao-geral', (ctx) => {
       pendencias.push({ id: d.id, tipo: 'demanda', texto: `Nova solicitação: ${d.nome}`, detalhe: 'Avaliar se é possível', acao: 'Avaliar', link: `/demandas/${d.id}/solicitacao` }));
     demandas.forEach((d) => {
       const n = d.requisitos.filter((r) => r.estado === 'PROPOSTO').length;
-      if (n) pendencias.push({ id: `${d.id}-r`, tipo: 'requisito', texto: `${n} requisitos aguardando validação`, detalhe: d.nome, acao: 'Validar', link: `/demandas/${d.id}/requisitos` });
+      if (n) pendencias.push({ id: `${d.id}-r`, tipo: 'requisito', texto: `${contar(n, 'requisito aguardando', 'requisitos aguardando')} validação`, detalhe: d.nome, acao: 'Validar', link: `/demandas/${d.id}/requisitos` });
+      // Tipo de solução e protótipo também passam pela equipe (CLAUDE.md §5.7 item 4), depois de a demanda ser possível.
+      const artefatos = [d.cenario?.estado === 'PROPOSTO' && 'tipo de solução', d.prototipo?.estado === 'PROPOSTO' && 'protótipo'].filter((x): x is string => !!x);
+      if (artefatos.length && d.solicitacao?.viabilidade?.possivel) {
+        pendencias.push({ id: `${d.id}-a`, tipo: 'requisito', texto: `${artefatos.length === 2 ? 'Tipo de solução e protótipo aguardando' : `${artefatos[0][0].toUpperCase()}${artefatos[0].slice(1)} aguardando`} validação`, detalhe: d.nome, acao: 'Validar', link: `/demandas/${d.id}/${artefatos[0] === 'protótipo' ? 'prototipo' : 'levantamento'}` });
+      }
     });
     const sug = chamadosVisiveis(ctx).filter((c) => c.sugestao?.estado === 'PROPOSTO');
     sug.forEach((c) => pendencias.push({ id: c.id, tipo: 'chamado', texto: `Sugestão de suporte aguardando validação`, detalhe: `${c.codigo} ${c.titulo}`, acao: 'Validar', link: `/fila/${c.id}` }));
@@ -549,12 +604,18 @@ function indicadores(demandas: Demanda[], chamados: Chamado[]): Indicadores {
 rota('GET', '/demandas', (ctx, _p, _b, q) => {
   const busca = (q.get('q') ?? '').toLowerCase();
   const estado = q.get('estado');
-  return {
-    body: demandasVisiveis(ctx)
-      .filter((d) => !busca || `${d.codigo} ${d.nome} ${d.descricao}`.toLowerCase().includes(busca))
-      .filter((d) => !estado || d.estado === estado)
-      .sort((a, b) => b.atualizadaEm.localeCompare(a.atualizadaEm)),
-  };
+  const lista = () => demandasVisiveis(ctx)
+    .filter((d) => !busca || `${d.codigo} ${d.nome} ${d.descricao}`.toLowerCase().includes(busca))
+    .filter((d) => !estado || d.estado === estado)
+    .sort((a, b) => b.atualizadaEm.localeCompare(a.atualizadaEm));
+  if (q.get('vinculadas') !== '1') return { body: lista() };
+  // "Vinculadas a mim": o dev vê as demandas em que foi vinculado; o líder, as que têm devs das equipes ativas que lidera.
+  if (!ehEquipe(ctx) || !ctx.funcao) return { body: [] };
+  if (ctx.funcao === 'DEV') return { body: lista().filter((d) => (d.devs ?? []).some((x) => x.id === ctx.contaId)) };
+  return lerDoDjango<Equipe[]>(ctx, '/equipes').pipe(map((equipes) => {
+    const meus = new Set(equipes.filter((e) => e.ativa && e.lideres.some((l) => l.id === ctx.contaId)).flatMap((e) => e.devs.map((x) => x.id)));
+    return { body: lista().filter((d) => (d.devs ?? []).some((x) => meus.has(x.id))) };
+  }));
 });
 
 rota('GET', '/demandas/:id', (ctx, [id]) => {
@@ -591,6 +652,8 @@ rota('POST', '/demandas', (ctx, _p, b) => {
 
 rota('POST', '/demandas/:id/fontes', (ctx, [id], b) => {
   const d = demanda(ctx, id);
+  // Segurança B5: só quem abriu a demanda anexa, e só durante o levantamento.
+  exigirLevantamento(ctx, d, 'Só quem abriu a demanda pode anexar textos a ela.');
   const conteudo = texto(b['conteudo']);
   const titulo = texto(b['titulo']) || 'Ata da reunião';
   const erros: Record<string, string[]> = {};
@@ -605,10 +668,15 @@ rota('POST', '/demandas/:id/fontes', (ctx, [id], b) => {
 
 // ---------- Entrevista guiada em rodadas (IA real + queda obrigatória para o roteiro padrão) ----------
 
+/** Só quem abriu a demanda mexe no levantamento, e só enquanto ele está aberto (segurança B5). */
+function exigirLevantamento(ctx: Ctx, d: Demanda, semPermissao: string) {
+  if (!ehDono(ctx, d.solicitanteId)) throw new ApiErro(403, semPermissao);
+  if (!['RASCUNHO', 'EM_LEVANTAMENTO'].includes(d.estado)) throw new ApiErro(400, 'O levantamento desta demanda já foi encerrado.');
+}
+
 /** Só quem abriu a demanda responde a entrevista, e só durante o levantamento. */
 function exigirEntrevistado(ctx: Ctx, d: Demanda) {
-  if (!ehDono(ctx, d.solicitanteId)) throw new ApiErro(403, 'Só quem abriu a demanda responde a entrevista.');
-  if (!['RASCUNHO', 'EM_LEVANTAMENTO'].includes(d.estado)) throw new ApiErro(400, 'O levantamento desta demanda já foi encerrado.');
+  exigirLevantamento(ctx, d, 'Só quem abriu a demanda responde a entrevista.');
 }
 
 /** Meia-noite local de hoje para amanhã: até lá a cota diária esgotada manda a entrevista para o roteiro. */
@@ -746,28 +814,87 @@ rota('POST', '/demandas/:id/entrevista/respostas', (ctx, [id], b) => {
   return { body: proximaDaEntrevista(d) };
 });
 
+/// O solicitante corrige algo entendido do texto: os sinais deixam de contar, a pergunta do tema volta e as respostas
+// que só faziam sentido com o item são descartadas (QA 3). Repetir o pedido (duplo clique) não muda nada (QA 13).
+rota('POST', '/demandas/:id/entrevista/esclarecidos/:tema/reabrir', (ctx, [id, tema]) => {
+  const d = demanda(ctx, id);
+  exigirEntrevistado(ctx, d);
+  const tema_ = decodeURIComponent(tema);
+  const r = reabrirTema(d, tema_);
+  if (!r) throw new ApiErro(404, 'Este ponto não está mais entre os entendidos.');
+  if (!r.repetido) {
+    d.entrevistaConcluida = false;
+    d.cenario = undefined;
+    d.prototipo = undefined;
+    const descartadas = r.descartadas ? ` ${contar(r.descartadas, 'resposta que dependia dele foi descartada', 'respostas que dependiam dele foram descartadas')}.` : '';
+    registrar(d, ctx, `Corrigiu o ponto "${TEMA_ENTREVISTA[tema_] ?? tema_}" entendido do texto da necessidade.${descartadas}`);
+    salvar();
+  }
+  return { body: proximaDaEntrevista(d) };
+});
+
+// "Está correto": sem nenhuma resposta, é a ação humana sobre o que foi entendido do texto (decisão do autor, 2026-11-06).
+rota('POST', '/demandas/:id/entrevista/esclarecidos/confirmar', (ctx, [id]) => {
+  const d = demanda(ctx, id);
+  exigirEntrevistado(ctx, d);
+  if (d.entrevista?.entendidoConfirmadoEm) return { body: d };
+  if (!confirmarEntendido(d, ctx.nome, agora())) throw new ApiErro(400, 'Não há pontos entendidos do texto para confirmar.');
+  const temas = (d.entrevista?.esclarecidos ?? []).map((e) => TEMA_ENTREVISTA[e.tema] ?? e.tema);
+  registrar(d, ctx, `Confirmou os pontos entendidos do texto: ${temas.join(', ')}.`);
+  salvar();
+  return { body: d };
+});
+
+// Depois de `foraDoEscopo`: o solicitante descreve a necessidade de software e a entrevista recomeça dessa rodada.
+rota('POST', '/demandas/:id/entrevista/necessidade', (ctx, [id], b) => {
+  const d = demanda(ctx, id);
+  exigirEntrevistado(ctx, d);
+  if (!proximaDaEntrevista(d).foraDoEscopo) throw new ApiErro(400, 'A entrevista desta demanda não está esperando uma nova descrição.');
+  const conteudo = texto(b['texto']);
+  const erros: Record<string, string[]> = {};
+  exigir(conteudo.length >= 20, 'texto', 'Descreva em pelo menos 20 caracteres o que o sistema deve fazer.', erros);
+  exigir(conteudo.length <= 4000, 'texto', 'Use no máximo 4.000 caracteres.', erros);
+  validar(erros);
+  d.fontes.push({ id: uid('f'), tipo: 'TEXTO', titulo: 'Descrição da necessidade de software', conteudo, criadaEm: agora() });
+  retirarForaDoEscopo(d);
+  registrar(d, ctx, 'Descreveu a necessidade de software para continuar a entrevista.');
+  salvar();
+  return { body: proximaDaEntrevista(d) };
+});
+
 rota('POST', '/demandas/:id/cenario/gerar', (ctx, [id]) => {
   const d = demanda(ctx, id);
-  if (!d.respostas.length) throw new ApiErro(400, 'Responda pelo menos uma pergunta antes de gerar o cenário.');
-  const job = criarJob(ctx, ['Lendo suas respostas', 'Somando os sinais', 'Comparando cenários', 'Montando o protótipo'], 3200, () => {
-    const ranking = gerarRanking(d.respostas);
+  // Segurança B5: só quem abriu a demanda, durante o levantamento.
+  exigirLevantamento(ctx, d, 'Só quem abriu a demanda pode gerar a recomendação.');
+  const esclarecidos = d.entrevista?.esclarecidos ?? [];
+  if (!d.respostas.length && !esclarecidos.length) throw new ApiErro(400, 'Responda pelo menos uma pergunta antes de gerar o cenário.');
+  if (proximaDaEntrevista(d).foraDoEscopo) throw new ApiErro(400, 'Descreva a necessidade de software antes de gerar o cenário.');
+  if (precisaConfirmarEntendido(d)) throw new ApiErro(400, 'Confira os pontos entendidos do seu texto e clique em "Está correto" antes de gerar o cenário.');
+  const job = criarJob(ctx, ['Lendo o levantamento', 'Somando os sinais', 'Comparando cenários', 'Montando o protótipo'], 3200, () => {
+    const ranking = gerarRanking(d.respostas, d.entrevista?.esclarecidos);
     d.entrevistaConcluida = true;
     d.cenario = { estado: 'PROPOSTO', recomendado: ranking[0].tipo, ranking, geradoEm: agora() };
-    d.prototipo = { estado: 'PROPOSTO', telas: gerarPrototipo(d.nome, ranking[0].tipo), geradoEm: agora() };
+    d.prototipo = { estado: 'PROPOSTO', versao: 1, telas: gerarPrototipo(d.nome, ranking[0].tipo), geradoEm: agora() };
     d.estado = 'EM_LEVANTAMENTO';
-    // Cenário = regra determinística sobre os sinais das respostas (CLAUDE.md §5.4); o protótipo ainda é simulado.
-    registrar(d, ctx, `A pontuação por sinais recomendou o cenário "${nomeCenario(ranking[0].tipo)}" e o simulador de demonstração montou um protótipo.`);
+    // Cenário = regra determinística sobre os sinais (CLAUDE.md §5.4); o protótipo ainda é simulado.
+    const indef = indefinicaoCenario(d.cenario);
+    const resultado = !indef ? `recomendou o cenário "${nomeCenario(ranking[0].tipo)}"`
+      : indef.tipo === 'SEM_SINAIS' ? 'não indicou um tipo de solução (nenhum sinal)'
+      : `deu empate entre ${indef.empatados.map((c) => `"${c.nome}"`).join(' e ')}`;
+    registrar(d, ctx, `A pontuação por sinais ${resultado} e o simulador de demonstração montou um protótipo.`);
   });
   return { status: 202, body: job };
 });
 
 rota('POST', '/demandas/:id/cenario/escolher', (ctx, [id], b) => {
   const d = demanda(ctx, id);
+  exigirLevantamento(ctx, d, 'Só quem abriu a demanda escolhe o tipo de solução nesta etapa.');
   const tipo = texto(b['tipo']);
   const escolhido = d.cenario?.ranking.find((c) => c.tipo === tipo);
   if (!d.cenario || !escolhido) throw new ApiErro(400, 'Cenário inválido.');
   d.cenario.recomendado = escolhido.tipo;
-  d.prototipo = { estado: 'PROPOSTO', telas: gerarPrototipo(d.nome, escolhido.tipo), geradoEm: agora() };
+  d.cenario.escolhaManual = true;
+  d.prototipo = { estado: 'PROPOSTO', versao: (d.prototipo?.versao ?? 1) + 1, telas: gerarPrototipo(d.nome, escolhido.tipo), geradoEm: agora() };
   registrar(d, ctx, `Escolheu o cenário "${escolhido.nome}".`);
   salvar();
   return { body: d };
@@ -775,6 +902,7 @@ rota('POST', '/demandas/:id/cenario/escolher', (ctx, [id], b) => {
 
 rota('POST', '/demandas/:id/encerrar', (ctx, [id], b) => {
   const d = demanda(ctx, id);
+  exigirLevantamento(ctx, d, 'Só quem abriu a demanda decide como seguir.');
   const opcao = texto(b['opcao']);
   if (!d.cenario) throw new ApiErro(400, 'Conclua a entrevista antes de encerrar o levantamento.');
   if (opcao === 'STAND_BY') {
@@ -792,9 +920,86 @@ rota('POST', '/demandas/:id/encerrar', (ctx, [id], b) => {
 
 rota('POST', '/demandas/:id/retomar', (ctx, [id]) => {
   const d = demanda(ctx, id);
+  if (!ehDono(ctx, d.solicitanteId)) throw new ApiErro(403, 'Só quem abriu a demanda pode retomá-la.');
   if (d.estado !== 'STAND_BY') throw new ApiErro(400, 'Só é possível retomar uma demanda em stand-by.');
   d.estado = 'EM_LEVANTAMENTO';
   registrar(d, ctx, 'Retomou a demanda.');
+  salvar();
+  return { body: d };
+});
+
+// ---------- Validação de cenário e protótipo pela equipe (CLAUDE.md §5.7 item 4, §6; decisão do autor, 2026-11-06) ----------
+// Nada se aprova sozinho: só uma pessoa da equipe, depois da solicitação. Rejeitar exige motivo. Para sair da rejeição,
+// a equipe propõe outro tipo (cenário) ou pede uma nova versão (protótipo): REJEITADO → PROPOSTO com o motivo guardado.
+
+type Artefato = 'cenario' | 'prototipo';
+const NOME_ARTEFATO: Record<Artefato, string> = { cenario: 'o tipo de solução', prototipo: 'o protótipo' };
+
+function exigirAnalise(ctx: Ctx, d: Demanda) {
+  exigirEquipe(ctx);
+  if (!d.solicitacao) throw new ApiErro(400, 'A equipe valida depois que o solicitante envia a solicitação.');
+  if (d.estado === 'INVIAVEL') throw new ApiErro(400, 'Esta demanda foi marcada como inviável.');
+}
+
+function decidirArtefato(ctx: Ctx, id: string, b: Record<string, unknown>, tipo: Artefato): Resposta {
+  const d = demanda(ctx, id);
+  exigirAnalise(ctx, d);
+  const a = d[tipo];
+  if (!a) throw new ApiErro(400, `Esta demanda não tem ${NOME_ARTEFATO[tipo]}.`);
+  if (a.estado !== 'PROPOSTO') throw new ApiErro(400, `${NOME_ARTEFATO[tipo][0].toUpperCase()}${NOME_ARTEFATO[tipo].slice(1)} já foi decidido.`);
+  const decisao = texto(b['decisao']);
+  const motivo = texto(b['motivo']);
+  const erros: Record<string, string[]> = {};
+  exigir(['APROVAR', 'REJEITAR'].includes(decisao), 'decisao', 'Decisão inválida.', erros);
+  exigir(decisao !== 'REJEITAR' || motivo.length >= 5, 'motivo', 'Informe o motivo da rejeição (pelo menos 5 caracteres).', erros);
+  exigir(motivo.length <= 500, 'motivo', 'Use no máximo 500 caracteres.', erros);
+  validar(erros);
+  a.estado = decisao === 'APROVAR' ? 'APROVADO' : 'REJEITADO';
+  a.decididoPor = ctx.nome;
+  a.decididoEm = agora();
+  a.motivoRejeicao = decisao === 'REJEITAR' ? motivo : undefined;
+  const qual = tipo === 'cenario' ? `o tipo de solução "${nomeCenario(d.cenario!.recomendado)}"` : `o protótipo (versão ${d.prototipo!.versao ?? 1})`;
+  if (decisao === 'REJEITAR') {
+    (a.rejeicoes ??= []).push({ motivo, decididoPor: ctx.nome, decididoEm: a.decididoEm, ...(tipo === 'cenario' ? { tipo: d.cenario!.recomendado } : { versao: d.prototipo!.versao ?? 1 }) });
+    // Começa com "Rejeitou": fica fora do histórico do solicitante e do relatório (validação interna).
+    registrar(d, ctx, `Rejeitou ${qual}: ${motivo}`);
+  } else {
+    registrar(d, ctx, `Validou ${qual}.`);
+    notificar(`A equipe validou ${tipo === 'cenario' ? 'o tipo de solução' : 'o protótipo'} de "${d.nome}".`, `/demandas/${d.id}/${tipo === 'cenario' ? 'levantamento' : 'prototipo'}`, { usuarios: [d.solicitanteId] });
+  }
+  salvar();
+  return { body: d };
+}
+
+rota('POST', '/demandas/:id/cenario/decisao', (ctx, [id], b) => decidirArtefato(ctx, id, b, 'cenario'));
+rota('POST', '/demandas/:id/prototipo/decisao', (ctx, [id], b) => decidirArtefato(ctx, id, b, 'prototipo'));
+
+// Cenário rejeitado: a equipe propõe um tipo do ranking (pode ser o mesmo). Volta a PROPOSTO e precisa de nova decisão.
+rota('POST', '/demandas/:id/cenario/propor', (ctx, [id], b) => {
+  const d = demanda(ctx, id);
+  exigirAnalise(ctx, d);
+  if (d.cenario?.estado !== 'REJEITADO') throw new ApiErro(400, 'Só é possível propor outro tipo de solução depois de rejeitar o atual.');
+  const tipo = texto(b['tipo']);
+  const escolhido = d.cenario.ranking.find((c) => c.tipo === tipo);
+  if (!escolhido) throw new ApiErro(400, 'Tipo de solução inválido.', { tipo: ['Escolha um tipo do ranking.'] });
+  const mudou = escolhido.tipo !== d.cenario.recomendado;
+  Object.assign(d.cenario, { estado: 'PROPOSTO', recomendado: escolhido.tipo, escolhaManual: true, decididoPor: undefined, decididoEm: undefined, motivoRejeicao: undefined, geradoEm: agora() });
+  // Outro tipo pede outras telas: o protótipo é refeito e também volta a ser validado.
+  if (mudou && d.prototipo) {
+    Object.assign(d.prototipo, { estado: 'PROPOSTO', versao: (d.prototipo.versao ?? 1) + 1, telas: gerarPrototipo(d.nome, escolhido.tipo), geradoEm: agora(), decididoPor: undefined, decididoEm: undefined, motivoRejeicao: undefined });
+  }
+  registrar(d, ctx, `Propôs o tipo de solução "${escolhido.nome}" para nova validação${mudou && d.prototipo ? ' e o simulador refez o protótipo' : ''}.`);
+  salvar();
+  return { body: d };
+});
+
+// Protótipo rejeitado: nova versão para validar. O simulador de demonstração ainda monta as mesmas telas para o mesmo tipo.
+rota('POST', '/demandas/:id/prototipo/refazer', (ctx, [id]) => {
+  const d = demanda(ctx, id);
+  exigirAnalise(ctx, d);
+  if (!d.prototipo || d.prototipo.estado !== 'REJEITADO' || !d.cenario) throw new ApiErro(400, 'Só é possível pedir uma nova versão depois de rejeitar o protótipo.');
+  Object.assign(d.prototipo, { estado: 'PROPOSTO', versao: (d.prototipo.versao ?? 1) + 1, telas: gerarPrototipo(d.nome, d.cenario.recomendado), geradoEm: agora(), decididoPor: undefined, decididoEm: undefined, motivoRejeicao: undefined });
+  registrar(d, ctx, `O simulador de demonstração montou a versão ${d.prototipo.versao} do protótipo para nova validação.`);
   salvar();
   return { body: d };
 });
@@ -844,14 +1049,23 @@ rota('POST', '/demandas/:id/reuniao', (ctx, [id], b) => {
   return { body: d };
 });
 
+// A metodologia é conferida contra as ATIVAS do Django (GET /metodologias), cadastradas na Administração.
 rota('POST', '/demandas/:id/planejamento', (ctx, [id], b) => {
   exigirEquipe(ctx);
+  demanda(ctx, id);
+  return lerDoDjango<Metodologia[]>(ctx, '/metodologias').pipe(map((ativas) => planejar(ctx, id, b, ativas)));
+});
+
+function planejar(ctx: Ctx, id: string, b: Record<string, unknown>, ativas: Metodologia[]): Resposta {
   const d = demanda(ctx, id);
-  const metodologia = texto(b['metodologia']);
+  const pedida = texto(b['metodologia']);
+  // Guarda o nome como está cadastrado (o nome é único sem diferenciar maiúsculas).
+  const metodologia = ativas.find((m) => m.ativa !== false && m.nome.toLowerCase() === pedida.toLowerCase())?.nome ?? '';
   const inicio = texto(b['inicio']);
   const previsao = texto(b['previsao']);
   const erros: Record<string, string[]> = {};
-  exigir(['Scrum', 'Kanban', 'Cascata'].includes(metodologia), 'metodologia', 'Escolha a metodologia.', erros);
+  exigir(pedida, 'metodologia', 'Escolha a metodologia.', erros);
+  exigir(!pedida || metodologia, 'metodologia', 'Esta metodologia não está disponível. Escolha uma da lista.', erros);
   exigir(inicio && !isNaN(Date.parse(inicio)), 'inicio', 'Informe a data de início.', erros);
   exigir(previsao && !isNaN(Date.parse(previsao)), 'previsao', 'Informe a previsão de entrega.', erros);
   exigir(!inicio || !previsao || Date.parse(previsao) > Date.parse(inicio), 'previsao', 'A entrega deve ser depois do início.', erros);
@@ -865,13 +1079,52 @@ rota('POST', '/demandas/:id/planejamento', (ctx, [id], b) => {
   notificar(`A equipe definiu como e quando "${d.nome}" será feita (${metodologia}).`, `/demandas/${d.id}/solicitacao`, { usuarios: [d.solicitanteId] });
   salvar();
   return { body: d };
+}
+
+// ---------- Desenvolvedores vinculados (pedido do autor, 2026-11-06; contrato em claude/front/contratos.md) ----------
+// Só administrador ou líder, na visão da equipe, depois da solicitação e fora de INVIAVEL. A lista substitui a anterior
+// (vazia remove todos). Os ids são conferidos contra GET /devs real (ativos com função Dev).
+
+const LIMITE_DEVS = 200;
+
+rota('PUT', '/demandas/:id/devs', (ctx, [id], b) => {
+  exigirEquipe(ctx);
+  if (!ctx.admin && ctx.funcao !== 'LIDER') throw new ApiErro(403, 'Somente o administrador ou um líder de equipe vincula devs.');
+  const d = demanda(ctx, id);
+  if (!d.solicitacao) throw new ApiErro(400, 'Os devs são vinculados depois que o solicitante envia a solicitação.');
+  if (d.estado === 'INVIAVEL') throw new ApiErro(400, 'Esta demanda foi marcada como inviável.');
+  const bruto = b['devIds'];
+  if (!Array.isArray(bruto) || bruto.some((x) => typeof x !== 'string' || !x)) throw new ApiErro(400, 'Revise os campos destacados.', { devIds: ['Envie a lista de devs.'] });
+  const ids = [...new Set(bruto as string[])];
+  if (ids.length > LIMITE_DEVS) throw new ApiErro(400, 'Revise os campos destacados.', { devIds: [`Use no máximo ${LIMITE_DEVS} devs.`] });
+  return lerDoDjango<Dev[]>(ctx, '/devs').pipe(map((devs) => vincularDevs(ctx, id, ids, devs)));
 });
+
+function vincularDevs(ctx: Ctx, id: string, ids: string[], devs: Dev[]): Resposta {
+  const d = demanda(ctx, id);
+  if (ids.some((x) => !devs.some((v) => v.id === x))) {
+    throw new ApiErro(400, 'Revise os campos destacados.', { devIds: ['Escolha só pessoas ativas com a função Dev.'] });
+  }
+  const antes = d.devs ?? [];
+  const depois = ids.map((x) => { const v = devs.find((y) => y.id === x)!; return { id: v.id, nome: v.nome }; })
+    .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+  const entraram = depois.filter((x) => !antes.some((y) => y.id === x.id));
+  const sairam = antes.filter((x) => !depois.some((y) => y.id === x.id));
+  if (!entraram.length && !sairam.length) return { body: d };
+  d.devs = depois;
+  const nomes = (l: { nome: string }[]) => l.map((x) => x.nome).join(', ');
+  const partes = [entraram.length && `vinculou ${nomes(entraram)}`, sairam.length && `retirou ${nomes(sairam)}`].filter(Boolean).join(' e ');
+  registrar(d, ctx, `Desenvolvedores: ${partes}.`);
+  if (entraram.length) notificar(`${ctx.nome} vinculou você à demanda "${d.nome}".`, `/demandas/${d.id}/solicitacao`, { usuarios: entraram.map((x) => x.id) });
+  salvar();
+  return { body: d };
+}
 
 // IA real: o resultado é aplicado em aplicarResultadoIa() quando o polling recebe CONCLUIDO.
 rota('POST', '/demandas/:id/requisitos/gerar', (ctx, [id]) => {
   exigirEquipe(ctx);
   const d = demanda(ctx, id);
-  if (!d.respostas.length) throw new ApiErro(400, 'A demanda ainda não tem levantamento.');
+  if (!d.respostas.length && !d.entrevista?.esclarecidos?.length) throw new ApiErro(400, 'A demanda ainda não tem levantamento.');
   const entrada = {
     demanda: {
       codigo: d.codigo,
@@ -1203,7 +1456,7 @@ rota('GET', '/busca', (ctx, _p, _b, q) => {
 // ---------- Interceptor ----------
 
 const PREFIXO = '/api/v1';
-const DIRETO_PARA_DJANGO = [/^\/auth\//, /^\/me$/, /^\/ia\//, /^\/usuarios(\/|$)/];
+const DIRETO_PARA_DJANGO = [/^\/auth\//, /^\/me$/, /^\/ia\//, /^\/usuarios(\/|$)/, /^\/equipes(\/|$)/, /^\/devs$/, /^\/metodologias(\/|$)/];
 const ROTA_JOB = /^\/jobs\/([^/]+)$/;
 
 export const mockBackendInterceptor: HttpInterceptorFn = (req, next) => {
@@ -1215,7 +1468,10 @@ export const mockBackendInterceptor: HttpInterceptorFn = (req, next) => {
   if (!usuario) return erroHttp(new ApiErro(401, 'Sua sessão expirou. Entre novamente.'), req.url);
   const userId = sincronizarPessoa(usuario);
   // Responde pela VISÃO ativa (equipe vendo como cliente recebe exatamente o que um cliente receberia).
-  const ctx: Ctx = { perfil: inject(SessionService).perfil(), userId, nome: usuario.nome, email: usuario.email.trim().toLowerCase(), req, next };
+  const ctx: Ctx = {
+    perfil: inject(SessionService).perfil(), userId, contaId: usuario.id, admin: usuario.perfil === 'EQUIPE' && usuario.admin,
+    funcao: usuario.perfil === 'EQUIPE' ? (usuario.funcao ?? '') : '', nome: usuario.nome, email: usuario.email.trim().toLowerCase(), req, next,
+  };
 
   // Job real (não criado por este mock): consulta no Django e aplica o resultado pendente antes de responder.
   const job = ROTA_JOB.exec(caminho);
@@ -1246,7 +1502,7 @@ function responder(req: HttpRequest<unknown>, ctx: Ctx, caminho: string, qs: str
     // Clona para que a tela nunca altere o "banco" por referência.
     map((res) => {
       const copia: unknown = res.body === undefined ? null : JSON.parse(JSON.stringify(res.body));
-      return new HttpResponse({ status: res.status ?? 200, body: ehEquipe(ctx) ? copia : paraCliente(copia), url: req.url });
+      return new HttpResponse({ status: res.status ?? 200, body: serializar(copia, ehEquipe(ctx)), url: req.url });
     }),
     catchError((e: unknown) => {
       // Erros do Django (ex.: 400/403/429 de /ia/jobs) sobem como vieram, com a URL da rota original.

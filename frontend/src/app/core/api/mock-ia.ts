@@ -3,7 +3,7 @@
 // As perguntas da entrevista vêm da IA real em rodadas (tarefa `entrevista`, ver mock-entrevista.ts);
 // o BANCO abaixo é o ROTEIRO PADRÃO, usado quando a IA falha ou a cota acaba (claude/front/contratos.md, 2026-11-03).
 import {
-  CenarioPontuado, Chamado, Conhecimento, Demanda, FonteContexto, Pergunta, RespostaEntrevista,
+  CenarioPontuado, Chamado, Conhecimento, Demanda, FonteContexto, ItemEsclarecido, Pergunta, RespostaEntrevista,
   Requisito, Solucao, Sugestao, TelaPrototipo, TipoCenario,
 } from './models';
 import {
@@ -166,6 +166,160 @@ for (const p of BANCO) {
   }
 }
 
+/// ---------- O que o texto da demanda já responde ----------
+// Com a IA, quem lê o texto é ela (`jaEsclarecido`). Estas regras cobrem só a queda para o roteiro padrão, para ele não
+// perguntar o que o solicitante acabou de escrever. São de propósito estreitas: errar para menos custa uma pergunta;
+// errar para mais supõe algo e tira a pergunta. Na dúvida, não concluir.
+// Casos de teste: frontend/scripts/casos-texto.mjs (`npm run test:regras`).
+//
+// Uma frase só conclui algo quando diz o que o sistema NOVO vai fazer: precisa de intenção ("vão usar", "precisa
+// funcionar", "usarão", item de lista "- usar no celular") e não pode ter negação, referência ao processo atual,
+// pergunta nem hipótese. Todas as janelas são limitadas ({0,n}), sem `.*`, para o custo ficar linear.
+
+const INTENCAO = String.raw`(?:vai|vao|vamos|vou|ira|irao|iremos|deve|devem|devera|deverao|precisa|precisam|precisamos|preciso|precisara|precisarao|quer|quero|queremos|querem|gostaria|gostariamos|podem|poderao|possam|tem que|tem de|temos que|tera que|terao que|para|pra)`;
+const USO_VERBO = String.raw`(?:usar|usa-lo|usa-la|usa-los|usa-las|utilizar|utiliza-lo|utiliza-la|acessar|acessa-lo|acessa-la|funcionar|rodar|abrir|ser (?:usad|utilizad|acessad)[oa]s?)`;
+const USO_FUTURO = String.raw`(?:usarao|usaremos|usara|utilizarao|utilizaremos|utilizara|acessarao|acessaremos|acessara|funcionara|funcionarao|rodara|rodarao|ser(?:a|ao) (?:usad|utilizad|acessad)[oa]s?)`;
+const USO_SUBJ = String.raw`que\b.{0,30}?\b(?:usem|utilizem|acessem|funcione|funcionem|rode|rodem)`;
+/** Começo de frase ou de item de lista ("- usar no celular", "Decisão: usar no celular"). */
+const INICIO = String.raw`(?:^[-*•·–—\s\d.)]*|:\s*)`;
+const USO = String.raw`(?:\b${INTENCAO}\b.{0,25}?\b${USO_VERBO}|\b${USO_FUTURO}|\b${USO_SUBJ}|${INICIO}${USO_VERBO})\b`;
+/** Até 4 palavras entre o verbo e o aparelho ("usar o sistema no", "acessar pelo próprio"). */
+const OBJETO = String.raw`(?:\s+(?:o|a|os|as|sistema|app|aplicativo|programa|site|plataforma|portal|ferramenta|solucao|isso|isto|ele|ela|tudo|direto|sempre|tambem|so|apenas|somente|principalmente)){0,4}`;
+const PREP = String.raw`\s+(?:(?:no|nos|na|nas|num|numa|pelo|pelos|pela|pelas|em|via|do|dos)\s+)?(?:(?:o|os|a|as|seu|seus|sua|suas|proprio|proprios|um|uns|uma|meu|meus|nosso|nossos)\s+){0,2}`;
+const CELULAR = String.raw`(?:celular|celulares|smartphone|smartphones)\b`;
+const COMPUTADOR = String.raw`(?:computador|computadores|notebook|notebooks|pc|pcs)\b`;
+const LIGA = String.raw`(?:\s+e|\s+quanto|,)(?:\s+tambem)?${PREP}`;
+const SISTEMA = String.raw`(?:(?:o|os|a|as|um|uma|nosso|nossa|nossos|nossas|outro|outra|outros|outras|seu|sua)\s+){0,2}(?:sistema|sistemas|programa|programas|erp|crm|api|apis|software|softwares)\b`;
+const VERBO_INTEGRA = String.raw`(?:integrar|integrar-se|integra-lo|integrado|integrada|integracao|sincronizar|sincronizado|conectar|conectado|conversar|comunicar|trocar (?:dados|informacoes))`;
+const SEM_REDE = String.raw`(?:sem (?:internet|conexao|rede|sinal)|offline)\b`;
+const FUNCIONA = String.raw`(?:funcionar|funcionando|rodar|operar|trabalhar|registrar|ter modo|ter um modo)`;
+
+/**
+ * `negada`: a regra lê justamente uma frase negada ("não precisa integrar com nenhum sistema"). Igual ao backend
+ * (contrato de 2026-11-07), frase negada só resolve `internet`, `integracao`, `perifericos` e `localizacao`, e só
+ * com sinal de negação (`INTERNET_DISPONIVEL`, `SEM_PERIFERICOS`) ou sem sinal. Nunca resolve `onde`.
+ */
+interface RegraTexto { tema: string; padrao: RegExp; fora?: RegExp; entendimento: string; sinais: string[]; negada?: true }
+
+const NEGA = String.raw`(?:nao|nem)\s+(?:(?:vai|vao|vamos|precisa|precisam|precisamos|deve|devem|tem que|tem de)\s+)?(?:(?:precisar|ter que|ter de)\s+)?(?:de\s+)?`;
+
+const rx = (fonte: string) => new RegExp(fonte, 'u');
+
+const REGRAS_TEXTO: readonly RegraTexto[] = [
+  {
+    tema: 'onde', entendimento: 'Uso no computador e no celular', sinais: ['USO_MULTIPLATAFORMA'],
+    padrao: rx(String.raw`${USO}${OBJETO}${PREP}(?:${CELULAR}${LIGA}${COMPUTADOR}|${COMPUTADOR}${LIGA}${CELULAR})`),
+  },
+  // Frase que cita os dois aparelhos sem "e" ("no celular, não no computador", "celular ou computador") não decide.
+  { tema: 'onde', entendimento: 'Uso no celular', sinais: ['USO_CELULAR'], padrao: rx(`${USO}${OBJETO}${PREP}${CELULAR}`), fora: rx(String.raw`\b${COMPUTADOR}`) },
+  { tema: 'onde', entendimento: 'Uso no computador', sinais: ['USO_COMPUTADOR'], padrao: rx(`${USO}${OBJETO}${PREP}${COMPUTADOR}`), fora: rx(String.raw`\b${CELULAR}`) },
+  {
+    tema: 'internet', entendimento: 'Precisa funcionar sem internet', sinais: ['PRECISA_OFFLINE'],
+    padrao: rx(String.raw`(?:\b${INTENCAO}\b.{0,25}?\b${FUNCIONA}|\bfuncionara|\bfuncionarao|\bque (?:funcione|funcionem|rode|rodem))\b.{0,40}?\b${SEM_REDE}|\b${SEM_REDE}.{0,40}?\b${INTENCAO}\b.{0,25}?\b${FUNCIONA}\b`),
+  },
+  {
+    tema: 'integracao', entendimento: 'Troca informações com outro sistema', sinais: ['INTEGRA_SISTEMA'],
+    padrao: rx(String.raw`(?:\b${INTENCAO}\b.{0,30}?|${INICIO})\b${VERBO_INTEGRA}\s+(?:com|ao|a|aos|as|em)\s+${SISTEMA}`),
+  },
+  // Frases negadas que respondem a pergunta do tema (sinais de negação ou nenhum).
+  {
+    tema: 'internet', entendimento: 'Não precisa funcionar sem internet', sinais: ['INTERNET_DISPONIVEL'], negada: true,
+    padrao: rx(String.raw`\b${NEGA}${FUNCIONA}\s+${SEM_REDE}`),
+  },
+  {
+    tema: 'integracao', entendimento: 'Não troca informações com outro sistema', sinais: [], negada: true,
+    padrao: rx(String.raw`(?:\b${NEGA}(?:se\s+)?|\bsem\s+(?:precisar\s+)?(?:de\s+)?)${VERBO_INTEGRA}\s+(?:com|ao|a|aos|as|em)\s+(?:nenhum\s+|qualquer\s+)?${SISTEMA}`),
+  },
+  {
+    tema: 'perifericos', entendimento: 'Sem equipamentos especiais', sinais: ['SEM_PERIFERICOS'], negada: true,
+    padrao: rx(String.raw`\b${NEGA}(?:usar|ter|ligar)\s+nenhum\s+(?:equipamento|periferico|aparelho)s?\b|\bsem\s+(?:nenhum\s+)?(?:equipamento|periferico)s?\s+(?:ligado|conectado|especia)`),
+  },
+  {
+    tema: 'localizacao', entendimento: 'Não precisa da localização', sinais: [], negada: true,
+    padrao: rx(String.raw`\b${NEGA}(?:saber|registrar|guardar|usar|pegar|marcar)\s+(?:a\s+)?(?:localizacao|posicao|onde (?:a pessoa|o usuario|ele|ela) esta)\b`),
+  },
+];
+
+/** Negação. "sem internet" é o próprio fato da regra de internet; outro "sem" ("sem usar", "sem precisar") nega. */
+const NEGACAO: readonly RegExp[] = [
+  /\b(?:nao|nunca|nem|jamais|ninguem|nenhum|nenhuma|nada|tampouco|sequer|raramente|dificilmente|proibid[oa]s?|proibir|impedir|evitar|evitando|parar de|parou de|pararam de|deixar de|deixou de|deixaram de|em vez de|ao inves de|no lugar de|abandonar|substituir)\b/,
+  /\bsem\b(?!\s+(?:internet|conexao|rede|sinal|wi-?fi)\b)/,
+];
+
+/** Frase que não decide nada, nem negada (sobre o texto já normalizado). */
+const SEM_DECISAO: readonly RegExp[] = [
+  // Processo atual ou passado: descreve o hoje, não o sistema novo. Como no backend, "agora queremos" e "no momento da
+  // entrega" não são processo atual.
+  /\b(?:hoje|atualmente|por enquanto|por ora|neste momento|nesse momento|ainda|antes|antigamente|ontem|costuma|costumam|costumava|usava|usavam|era|eram)\b/,
+  /\bagora\b(?!\s+(?:queremos|quero|querem|vamos|precisamos|precisa|precisam|vai|vao|deve|devem)\b)/,
+  /\bno momento\b(?!\s+(?:da|do|das|dos|de|em que|que)\b)/,
+  // Pergunta e hipótese.
+  /\?|\bsera que\b|\btalvez\b|\bquem sabe\b|\beventualmente\b|\bpossivelmente\b|\bprovavelmente\b|\bpode ser\b|\bpoderiam?\b|\bseriam?\b|\bcaso\b|\bem aberto\b|\ba definir\b|\bindefinid[oa]\b|\b(?:pensando|pensamos|cogitando|cogitamos|avaliando) em\b/,
+  /(?:^|[,;:(]\s*)se\b|\b(?:ver|saber|avaliar|analisar|decidir|definir|discutimos|discutir|discutiram|entender|confirmar|verificar)\s+se\b|\bse\s+(?:usar\w*|acessar\w*|for|forem|fosse|fossem|precisar\w*|tiver\w*|houver|quiser\w*|der|puder\w*)\b/,
+];
+
+/** E-mail, telefone, CPF/CNPJ (8 dígitos ou mais com separadores): a frase não vira `trecho` (segurança M3). */
+const DADO_PESSOAL = /\S@\S|\d(?:[\s().\/-]{0,2}\d){7,}/;
+
+/** Frase longa demais sem pontuação não é lida (na dúvida, não concluir). */
+const MAX_FRASE = 600;
+const MAX_TRECHO = 160;
+
+const normalizar = (t: string) => t.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+
+/**
+ * Frases do texto. Quebra de linha no meio da frase (linha anterior sem pontuação e a seguinte começando em minúscula,
+ * inclusive CRLF) junta as duas: "não vai\nusar computador" é uma frase só. Item de lista e linha que começa em
+ * maiúscula começam outra.
+ */
+export function frasesDoTexto(texto: string): string[] {
+  const blocos: string[] = [];
+  for (const linha of texto.normalize('NFC').split(/\r\n|\r|\n/)) {
+    const l = linha.trim();
+    const anterior = blocos.at(-1);
+    if (l && anterior && !/[.!?;:]$/.test(anterior) && /^\p{Ll}/u.test(l)) blocos[blocos.length - 1] = `${anterior} ${l}`;
+    else blocos.push(l);
+  }
+  return blocos.flatMap((b) => b.split(/(?<=[.!?;])\s+/)).map((f) => f.trim()).filter(Boolean);
+}
+
+/** Trecho de até 160 caracteres em volta do que decidiu, com "…" onde a frase foi cortada (QA 12). */
+function trechoEmVolta(frase: string, inicio: number, fim: number): string {
+  if (frase.length <= MAX_TRECHO) return frase;
+  const folga = Math.max(0, MAX_TRECHO - 2 - (fim - inicio));
+  let a = Math.max(0, inicio - Math.floor(folga / 2));
+  const b = Math.min(frase.length, a + MAX_TRECHO - 2);
+  a = Math.max(0, b - (MAX_TRECHO - 2));
+  // Não corta palavra ao meio.
+  const ia = a > 0 ? (frase.lastIndexOf(' ', inicio) >= a ? frase.indexOf(' ', a) + 1 : a) : 0;
+  const ib = b < frase.length ? Math.max(frase.lastIndexOf(' ', b), fim) : b;
+  return `${ia > 0 ? '…' : ''}${frase.slice(ia, ib).trim()}${ib < frase.length ? '…' : ''}`;
+}
+
+/** Temas que o próprio texto responde, por regra fixa. Um item por tema, com a frase que sustenta. */
+export function identificarNoTexto(textos: string[]): ItemEsclarecido[] {
+  const frases = textos.flatMap(frasesDoTexto)
+    .filter((f) => f.length <= MAX_FRASE && !DADO_PESSOAL.test(f))
+    .map((f) => ({ f, n: normalizar(f) }))
+    .filter(({ n }) => !SEM_DECISAO.some((r) => r.test(n)))
+    .map((x) => ({ ...x, negada: NEGACAO.some((r) => r.test(x.n)) }));
+  const itens = new Map<string, ItemEsclarecido>();
+  for (const { tema, padrao, fora, entendimento, sinais, negada: leNegada } of REGRAS_TEXTO) {
+    if (itens.has(tema)) continue;
+    for (const { f, n, negada } of frases) {
+      // Regra comum só em frase afirmativa; regra de negação só em frase negada.
+      if (negada !== !!leNegada || fora?.test(n)) continue;
+      const m = padrao.exec(n);
+      if (!m) continue;
+      // O texto normalizado tem o mesmo tamanho do original em NFC (só os acentos saem), então os índices valem.
+      const trecho = n.length === f.length ? trechoEmVolta(f, m.index, m.index + m[0].length) : f.slice(0, MAX_TRECHO);
+      itens.set(tema, { tema, entendimento, trecho, sinais, origem: 'REGRA' });
+      break;
+    }
+  }
+  return [...itens.values()];
+}
+
 const NOMES: Record<TipoCenario, string> = {
   WEB: 'Aplicação web', DESKTOP: 'Software desktop', MOBILE: 'Aplicativo mobile', JOB: 'Rotina automática (job)', API: 'API / integração',
 };
@@ -186,9 +340,10 @@ function mapa(respostas: RespostaEntrevista[]) {
 
 /**
  * Respostas vistas pelo roteiro: as do próprio roteiro (por id) + os temas que respostas da IA já cobriram
- * (pelo sinal escolhido). Assim o roteiro pula "Quem vai usar?" se a IA já perguntou isso com outras palavras.
+ * (pelo sinal escolhido) + os que o texto da demanda já respondeu. Assim o roteiro pula "Quem vai usar?" se isso já
+ * foi dito, em resposta ou no texto. Tema do texto sem sinal (ex.: "não conversa com nenhum sistema") entra vazio.
  */
-function mapaRoteiro(respostas: RespostaEntrevista[]): Map<string, string[]> {
+function mapaRoteiro(respostas: RespostaEntrevista[], esclarecidos: readonly ItemEsclarecido[] = []): Map<string, string[]> {
   const direto = new Map(respostas.filter((r) => doBanco(r.perguntaId)).map((r) => [r.perguntaId, r.valores]));
   const coberto = new Map<string, string[]>();
   for (const r of respostas) {
@@ -198,12 +353,55 @@ function mapaRoteiro(respostas: RespostaEntrevista[]): Map<string, string[]> {
       if (tema && !direto.has(tema[0])) coberto.set(tema[0], [...(coberto.get(tema[0]) ?? []), tema[1]]);
     }
   }
+  for (const e of esclarecidos) {
+    if (direto.has(e.tema)) continue;
+    const valores = e.sinais.map((s) => TEMA_DO_SINAL.get(s)).filter((t) => t?.[0] === e.tema).map((t) => t![1]);
+    coberto.set(e.tema, [...(coberto.get(e.tema) ?? []), ...valores]);
+  }
   return new Map([...coberto, ...direto]);
 }
 
+/** Temas do roteiro que alguma resposta já cobriu. */
+export function temasRespondidos(respostas: RespostaEntrevista[]): Set<string> {
+  return new Set(mapaRoteiro(respostas).keys());
+}
+
+/** Temas do roteiro que uma resposta cobre: a própria pergunta do roteiro ou os temas dos sinais escolhidos. */
+function temasDaResposta(r: RespostaEntrevista): string[] {
+  if (doBanco(r.perguntaId)) return [r.perguntaId];
+  return [...new Set((r.sinais ?? []).map((s) => TEMA_DO_SINAL.get(s)?.[0]).filter((t): t is string => !!t))];
+}
+
+/**
+ * Corrigir um item entendido do texto (QA 3): índice da primeira resposta que só fazia sentido com ele. É a resposta
+ * de um tema cuja condição do roteiro valia com o item e deixa de valer sem ele (ex.: "localização" depois de
+ * "uso no celular"). -1 se nenhuma depende. Quem chama descarta dali em diante, como em "Alterar".
+ */
+export function primeiraRespostaDependente(respostas: RespostaEntrevista[], antes: readonly ItemEsclarecido[], depois: readonly ItemEsclarecido[]): number {
+  const comItem = mapaRoteiro(respostas, antes);
+  const semItem = mapaRoteiro(respostas, depois);
+  return respostas.findIndex((r) => temasDaResposta(r).some((t) => {
+    const quando = doBanco(t)?.quando;
+    return !!quando && quando(comItem) && !quando(semItem);
+  }));
+}
+
+/**
+ * Pergunta do roteiro que passou a valer por causa da resposta a um tema corrigido e ainda não foi feita (ex.: corrigiu
+ * "onde" para computador: falta "equipamentos"). Vem antes de qualquer outra, mesmo com a entrevista já suficiente.
+ */
+export function seguimentoDoTema(reabertos: readonly string[], respostas: RespostaEntrevista[], esclarecidos: readonly ItemEsclarecido[] = []): string | undefined {
+  if (!reabertos.length) return undefined;
+  const r = mapaRoteiro(respostas, esclarecidos);
+  const semReabertos = new Map([...r].filter(([t]) => !reabertos.includes(t)));
+  return BANCO.find((p) => !r.has(p.id) && !!p.quando && p.quando(r) && !p.quando(semReabertos))?.id;
+}
+
+export const ehTemaDoRoteiro = (tema: unknown): tema is string => typeof tema === 'string' && !!doBanco(tema);
+
 /** Próxima pergunta do roteiro padrão (sem rótulo de IA) e quantas ainda se aplicam. */
-export function proximaPergunta(respostas: RespostaEntrevista[]): { pergunta?: Pergunta; restantes: number } {
-  const r = mapaRoteiro(respostas);
+export function proximaPergunta(respostas: RespostaEntrevista[], esclarecidos: readonly ItemEsclarecido[] = []): { pergunta?: Pergunta; restantes: number } {
+  const r = mapaRoteiro(respostas, esclarecidos);
   const pendentes = BANCO.filter((p) => (!p.quando || p.quando(r)) && !r.has(p.id));
   return { pergunta: pendentes[0] ? publica(pendentes[0]) : undefined, restantes: pendentes.length };
 }
@@ -237,9 +435,9 @@ export function pontuar(sinais: string[]): CenarioPontuado[] {
     .sort((a, b) => b.pontuacao - a.pontuacao);
 }
 
-/** Ranking do cenário pelos sinais de todas as respostas (perguntas da IA ou do roteiro). */
-export function gerarRanking(respostas: RespostaEntrevista[]): CenarioPontuado[] {
-  return pontuar(respostas.flatMap(sinaisDaResposta));
+/** Ranking do cenário pelos sinais das respostas (perguntas da IA ou do roteiro) e do que o texto já respondeu. */
+export function gerarRanking(respostas: RespostaEntrevista[], esclarecidos: readonly ItemEsclarecido[] = []): CenarioPontuado[] {
+  return pontuar([...respostas.flatMap(sinaisDaResposta), ...esclarecidos.flatMap((e) => e.sinais)]);
 }
 
 // ---------- Protótipo ----------

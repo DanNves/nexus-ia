@@ -69,9 +69,13 @@ class PromptsTests(TestCase):
         self.assertNotIn('genéric', req.texto)  # a v2 induzia a frase "canal de comunicação genérico"
         self.assertIn('sugestoesRejeitadas', sug.texto)
         self.assertIn('OUTRA hipótese', sug.texto)
-        for ativo in (req, sug):  # o formato de saída não muda desde a v2
-            v2 = PromptTemplate.objects.get(chave=ativo.chave, versao=2)
-            self.assertEqual(ativo.schema_json, v2.schema_json)
+        # O formato de saída não muda desde a v2, exceto `minItems` de requisitos (v5): sem necessidade de software, a
+        # lista vazia é a resposta certa; com 3 obrigatórios o modelo teria de inventar sobre o assunto pedido.
+        self.assertEqual(sug.schema_json, PromptTemplate.objects.get(chave='sugestao_suporte', versao=2).schema_json)
+        v2 = PromptTemplate.objects.get(chave='requisitos', versao=2).schema_json
+        self.assertEqual(v2['properties']['requisitos']['minItems'], 3)
+        self.assertEqual(req.schema_json['properties']['requisitos']['minItems'], 0)
+        self.assertEqual({**req.schema_json['properties']['requisitos'], 'minItems': 3}, v2['properties']['requisitos'])
 
 
 class ServicosTests(TestCase):

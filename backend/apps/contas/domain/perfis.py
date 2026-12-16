@@ -7,6 +7,13 @@ class Perfil(StrEnum):
     EQUIPE = 'EQUIPE'
 
 
+class Funcao(StrEnum):
+    """Função na equipe. Quem não tem função guarda '' (o campo é opcional)."""
+
+    LIDER = 'LIDER'
+    DEV = 'DEV'
+
+
 # Quem se cadastra pela tela pública é sempre cliente. Perfis da equipe são dados pelo ADM.
 PERFIL_CADASTRO_PUBLICO = Perfil.CLIENTE
 
@@ -15,6 +22,13 @@ def conflito_de_acesso(*, perfil: str, admin: bool) -> str | None:
     """Administrador gerencia usuários e faz parte da equipe: um cliente não pode ser administrador."""
     if admin and perfil != Perfil.EQUIPE:
         return 'Só quem é da equipe pode ser administrador.'
+    return None
+
+
+def conflito_de_funcao(*, perfil: str, funcao: str) -> str | None:
+    """Líder e dev são funções na equipe: um cliente não tem função."""
+    if funcao and perfil != Perfil.EQUIPE:
+        return 'Só quem é da equipe pode ter função.'
     return None
 
 

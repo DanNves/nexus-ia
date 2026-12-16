@@ -94,6 +94,9 @@
               <dl class="pessoas">
                 <div><dt>Solicitante</dt><dd>@if (pessoa(d.solicitanteId); as p) { <nx-avatar [nome]="p.nome" [tamanho]="26" /> <span>{{ p.nome }}<small class="mudo">{{ p.organizacao }}</small></span> }</dd></div>
                 <div><dt>Responsável</dt><dd>@if (pessoa(d.responsavelId); as p) { <nx-avatar [nome]="p.nome" [tamanho]="26" /> <span>{{ p.nome }}<small class="mudo">{{ p.cargo }}</small></span> } @else { <span class="mudo">Definido pela equipe</span> }</dd></div>
+                @if (d.devs?.length) {
+                  <div><dt>Devs</dt><dd><span>{{ nomesDevs(d) }}</span></dd></div>
+                }
               </dl>
             </section>
             @if (d.cenario) {
@@ -103,7 +106,14 @@
                   <nx-icon [name]="CENARIO[d.cenario.recomendado].icone" [size]="20" />
                   <div class="lista-texto"><strong>{{ CENARIO[d.cenario.recomendado].nome }}</strong><span class="mudo">{{ CENARIO[d.cenario.recomendado].resumo }}</span></div>
                 </div>
-                @if (d.cenario.estado === 'PROPOSTO') { <p class="selo-ia selo-simulador"><nx-icon name="list" [size]="14" /> Calculado por regra a partir das respostas · ainda não validado pela equipe</p> }
+                @if (indefinicao(); as ind) {
+                  <p class="mudo">{{ ind.tipo === 'SEM_SINAIS' ? 'Sem indicação clara: o levantamento não trouxe sinais para comparar os tipos de solução.' : 'Empate entre ' + CENARIO[ind.empatados[0].tipo].nome + ' e ' + CENARIO[ind.empatados[1].tipo].nome + '.' }} A equipe decide.</p>
+                }
+                @switch (d.cenario.estado) {
+                  @case ('APROVADO') { <nx-badge tom="verde">Validado pela equipe</nx-badge> }
+                  @case ('REJEITADO') { <nx-badge tom="vermelho">Rejeitado pela equipe</nx-badge> }
+                  @default { <p class="selo-ia selo-simulador"><nx-icon name="list" [size]="14" /> Calculado por regra {{ baseCenario() }} · ainda não validado pela equipe</p> }
+                }
               </section>
             }
             <section class="secao">
@@ -127,7 +137,25 @@
                 <nx-icon name="list" [size]="22" />
                 <h2>{{ j.etapa }}…</h2>
                 <div class="barra"><span [style.width.%]="j.percentual"></span></div>
-                <p class="mudo">Somando os sinais das suas respostas para comparar os tipos de solução (uma regra fixa, não a IA) e montando um protótipo de exemplo. Leva alguns segundos.</p>
+                <p class="mudo">Somando os sinais do levantamento para comparar os tipos de solução (uma regra fixa, não a IA) e montando um protótipo de exemplo. Leva alguns segundos.</p>
+              </section>
+            } @else if (podeEditarLevantamento() && foraDoEscopo()) {
+              <!-- Contrato de 2026-11-06: `foraDoEscopo` não é fim de entrevista. O NEXUS só trata da necessidade de software. -->
+              <section class="painel entrevista" aria-live="polite">
+                <div class="faixa faixa-neutra" role="status">
+                  <nx-icon name="alert" />
+                  <div class="lista-texto"><strong>O texto não descreve o que o sistema deve fazer</strong><span class="mudo">O NEXUS só trata da necessidade de software: o que o sistema precisa fazer, para quem e em que situação. Outros assuntos não são respondidos.</span></div>
+                </div>
+                <label class="campo">
+                  <span>Conte o que o sistema deve fazer</span>
+                  <textarea class="input" rows="5" [(ngModel)]="novaNecessidade" maxlength="4000" [class.invalido]="erroNecessidade()"
+                    placeholder="Ex.: A recepção precisa registrar os pedidos dos clientes e ver quais estão atrasados."></textarea>
+                  @if (erroNecessidade()) { <span class="erro-campo" role="alert">{{ erroNecessidade() }}</span> }
+                </label>
+                <p class="aviso-dados"><nx-icon name="shield" [size]="14" /> Use só dados fictícios: partes deste texto vão para a IA de demonstração, e o provedor do modelo pode usá-las.</p>
+                <div class="form-acoes">
+                  <button type="button" class="btn btn-primario" [disabled]="enviandoNecessidade()" (click)="enviarNecessidade()">{{ enviandoNecessidade() ? 'Enviando…' : 'Continuar a entrevista' }}</button>
+                </div>
               </section>
             } @else if (podeEditarLevantamento() && preparando(); as pr) {
               <section class="painel processando" aria-live="polite" aria-busy="true">
@@ -182,11 +210,17 @@
                   <button type="button" class="btn btn-primario" [disabled]="respondendo()" (click)="responder()">{{ respondendo() ? 'Salvando…' : 'Continuar' }}</button>
                 </div>
               </section>
+            } @else if (podeEditarLevantamento() && entrevistaFim() && !d.cenario && precisaConfirmar()) {
+              <section class="painel processando">
+                <nx-icon name="check-circle" [size]="22" />
+                <h2>Confira o que entendemos do seu texto</h2>
+                <p class="mudo">Seu texto já respondia o que precisávamos, então não fizemos perguntas. Antes de calcular o tipo de solução, confira a lista "Já entendido pelo seu texto": se estiver certa, clique em "Está correto"; se algo estiver errado, clique em "Corrigir".</p>
+              </section>
             } @else if (podeEditarLevantamento() && entrevistaFim() && !d.cenario) {
               <section class="painel processando">
                 <nx-icon name="check-circle" [size]="22" />
                 <h2>Pronto, já temos o suficiente</h2>
-                <p class="mudo">Com base nas {{ d.respostas.length }} respostas, o NEXUS soma os sinais de cada resposta para indicar o tipo de solução (uma regra fixa, não a IA) e o simulador de demonstração monta um protótipo das telas. É uma sugestão: a equipe valida depois.</p>
+                <p class="mudo">{{ baseRecomendacao() }}, o NEXUS soma os sinais para indicar o tipo de solução (uma regra fixa, não a IA) e o simulador de demonstração monta um protótipo das telas. É uma sugestão: a equipe valida depois.</p>
                 <button type="button" class="btn btn-primario" (click)="gerarCenario()">Ver recomendação <nx-icon name="arrow-right" [size]="16" /></button>
               </section>
             } @else if (podeEditarLevantamento() && erroCargaPergunta()) {
@@ -197,7 +231,7 @@
               <div class="carregando" aria-busy="true" aria-label="Carregando a pergunta"><span></span><span></span><span></span></div>
             } @else if (!d.cenario && (d.estado === 'RASCUNHO' || d.estado === 'EM_LEVANTAMENTO')) {
               <nx-vazio icone="clock" titulo="O solicitante ainda está respondendo"
-                [texto]="d.respostas.length + ' perguntas respondidas até agora. As respostas aparecem ao lado conforme ele avança.'" />
+                [texto]="contar(d.respostas.length, 'pergunta respondida', 'perguntas respondidas') + ' até agora. As respostas aparecem ao lado conforme ele avança.'" />
             } @else if (!d.cenario) {
               <nx-vazio icone="inbox" titulo="Sem recomendação registrada" texto="Esta demanda não tem tipo de solução recomendado." />
             }
@@ -206,26 +240,74 @@
               <section class="secao">
                 <div class="secao-topo">
                   <h2>Tipo de solução recomendado</h2>
-                  @if (d.cenario.estado === 'PROPOSTO') { <span class="selo-ia selo-simulador"><nx-icon name="list" [size]="14" /> Calculado por regra a partir das respostas · ainda não validado</span> }
-                  @else { <nx-badge tom="verde">Validado pela equipe</nx-badge> }
+                  @switch (d.cenario.estado) {
+                    @case ('APROVADO') { <nx-badge tom="verde">Validado pela equipe</nx-badge> }
+                    @case ('REJEITADO') { <nx-badge tom="vermelho">Rejeitado pela equipe</nx-badge> }
+                    @default { <span class="selo-ia selo-simulador"><nx-icon name="list" [size]="14" /> Calculado por regra {{ baseCenario() }} · ainda não validado</span> }
+                  }
                 </div>
+                @if (indefinicao(); as ind) {
+                  <p class="aviso-dados"><nx-icon name="alert" [size]="14" />
+                    <span>
+                      @if (ind.tipo === 'SEM_SINAIS') { O levantamento não trouxe sinais para comparar os tipos de solução. O tipo marcado é só um ponto de partida para o protótipo{{ podeEditarLevantamento() ? ': escolha o que preferir' : '' }}, e a equipe decide. }
+                      @else { Empate: {{ ind.empatados[0].nome }} e {{ ind.empatados[1].nome }} tiveram a mesma pontuação. O primeiro foi usado no protótipo{{ podeEditarLevantamento() ? '; escolha o que preferir' : '' }}, e a equipe decide. }
+                    </span>
+                  </p>
+                }
                 <ol class="ranking">
                   @for (c of d.cenario.ranking; track c.tipo) {
                     <li class="ranking-item" [class.escolhido]="c.tipo === d.cenario.recomendado">
                       <nx-icon [name]="CENARIO[c.tipo].icone" [size]="20" />
                       <div class="ranking-corpo">
-                        <div class="ranking-linha"><strong>{{ c.nome }}</strong><span class="mudo">{{ c.pontuacao }}% de aderência</span></div>
+                        <div class="ranking-linha"><strong>{{ c.nome }}</strong><span class="mudo">{{ c.pontuacao ? c.pontuacao + '% de aderência' : 'Sem sinais a favor' }}</span></div>
                         <div class="barra barra-fina"><span [style.width.%]="c.pontuacao"></span></div>
                         @if (c.motivos.length) { <p class="mudo ranking-motivos">{{ c.motivos.join('; ') }}</p> }
                       </div>
                       @if (c.tipo === d.cenario.recomendado) {
-                        <nx-badge tom="azul">Escolhido</nx-badge>
-                      } @else if (podeEditarLevantamento() && c.pontuacao > 0) {
+                        @if (d.cenario.estado === 'REJEITADO') { <nx-badge tom="cinza">Rejeitado</nx-badge> }
+                        @else { <nx-badge [tom]="indefinicao() ? 'cinza' : 'azul'">{{ indefinicao() ? 'Ponto de partida' : 'Escolhido' }}</nx-badge> }
+                      } @else if (podeEditarLevantamento() && (c.pontuacao > 0 || indefinicao()?.tipo === 'SEM_SINAIS')) {
                         <button type="button" class="btn btn-secundario btn-p" (click)="escolherCenario(c.tipo)">Prefiro este</button>
+                      } @else if (podeValidar() && d.cenario.estado === 'REJEITADO') {
+                        <button type="button" class="btn btn-secundario btn-p" (click)="proporCenario(c.tipo)">Propor este</button>
                       }
                     </li>
                   }
                 </ol>
+                @if (podeValidar()) {
+                  <div class="validacao" aria-label="Validação do tipo de solução">
+                    @switch (d.cenario.estado) {
+                      @case ('PROPOSTO') {
+                        <p class="mudo">Valide o tipo de solução: o documento de requisitos só sai com ele aprovado. Nada é aprovado sozinho.</p>
+                        @if (rejeitandoArtefato() === 'cenario') {
+                          <div class="form">
+                            <input class="input" [(ngModel)]="motivoArtefato" maxlength="500" placeholder="Por que rejeitar?" aria-label="Motivo da rejeição do tipo de solução" [class.invalido]="erroArtefato()" />
+                            @if (erroArtefato()) { <span class="erro-campo" role="alert">{{ erroArtefato() }}</span> }
+                            <div class="form-acoes">
+                              <button type="button" class="btn btn-secundario btn-p" (click)="rejeitandoArtefato.set(null)">Cancelar</button>
+                              <button type="button" class="btn btn-perigo btn-p" [disabled]="decidindoArtefato()" (click)="decidirArtefato('cenario', 'REJEITAR')">Rejeitar</button>
+                            </div>
+                          </div>
+                        } @else {
+                          <div class="requisito-acoes">
+                            <button type="button" class="btn btn-secundario btn-p" (click)="abrirRejeicaoArtefato('cenario')">Rejeitar</button>
+                            <button type="button" class="btn btn-primario btn-p" [disabled]="decidindoArtefato()" (click)="decidirArtefato('cenario', 'APROVAR')">Aprovar tipo de solução</button>
+                          </div>
+                        }
+                      }
+                      @case ('APROVADO') { <p class="mudo">Validado por {{ d.cenario.decididoPor }}, {{ relativo(d.cenario.decididoEm) }}.</p> }
+                      @case ('REJEITADO') { <p class="mudo">Rejeitado por {{ d.cenario.decididoPor }}, {{ relativo(d.cenario.decididoEm) }}. Motivo: {{ d.cenario.motivoRejeicao }}. Proponha outro tipo do ranking para nova validação.</p> }
+                    }
+                    @if (d.cenario.rejeicoes?.length) {
+                      <details class="validacao-historico">
+                        <summary>{{ contar(d.cenario.rejeicoes!.length, 'rejeição anterior', 'rejeições anteriores') }}</summary>
+                        <ul>
+                          @for (rj of d.cenario.rejeicoes; track $index) { <li class="mudo">{{ rj.tipo ? CENARIO[rj.tipo].nome + ': ' : '' }}{{ rj.motivo }} ({{ rj.decididoPor }}, {{ dataHora(rj.decididoEm) }})</li> }
+                        </ul>
+                      </details>
+                    }
+                  </div>
+                }
               </section>
 
               @if (podeEditarLevantamento()) {
@@ -250,6 +332,34 @@
           </div>
 
           <aside class="coluna">
+            @if (esclarecidos().length) {
+              <section class="secao">
+                <h2>{{ souSolicitante() ? 'Já entendido pelo seu texto' : 'Entendido pelo texto do solicitante' }}</h2>
+                <p class="mudo">{{ podeEditarLevantamento() ? 'Por isso estas perguntas não foram feitas. Se algo estiver errado, corrija.' : 'Estas perguntas não foram feitas porque o texto já respondia.' }} É uma leitura do texto, ainda não validada pela equipe.</p>
+                @if (origemEsclarecidos(); as o) {
+                  @switch (o.origem) {
+                    @case ('IA') { <span class="selo-ia"><nx-icon name="spark" [size]="13" /> Lido por {{ o.modelo }} · pode conter erros</span> }
+                    @case ('SIMULADOR') { <span class="selo-ia selo-simulador"><nx-icon name="flask" [size]="13" /> Lido pelo simulador de demonstração</span> }
+                    @default { <span class="selo-ia selo-simulador"><nx-icon name="list" [size]="13" /> Identificado por regra fixa</span> }
+                  }
+                }
+                <ul class="esclarecidos">
+                  @for (e of esclarecidos(); track e.tema) {
+                    <li>
+                      <span class="mudo">{{ TEMA_ENTREVISTA[e.tema] }}</span>
+                      <strong>{{ e.entendimento }}</strong>
+                      <q class="mudo">{{ e.trecho }}</q>
+                      @if (podeEditarLevantamento() && !job() && !preparando()) { <button type="button" class="link" [disabled]="corrigindo()" (click)="corrigirEsclarecido(e.tema)">Corrigir</button> }
+                    </li>
+                  }
+                </ul>
+                @if (precisaConfirmar() && entrevistaFim() && !job()) {
+                  <button type="button" class="btn btn-primario" [disabled]="confirmando()" (click)="confirmarEntendido()"><nx-icon name="check" [size]="16" /> Está correto</button>
+                } @else if (d.entrevista?.entendidoConfirmadoEm; as em) {
+                  <p class="mudo"><nx-icon name="check" [size]="13" /> {{ souSolicitante() ? 'Você confirmou estes pontos' : 'O solicitante confirmou estes pontos' }} {{ relativo(em) }}.</p>
+                }
+              </section>
+            }
             <section class="secao">
               <h2>{{ souSolicitante() ? 'Suas respostas' : 'Respostas do solicitante' }}</h2>
               @if (d.respostas.length) {
@@ -287,12 +397,56 @@
                   <button type="button" role="tab" [class.ativo]="telaAtual() === i" [attr.aria-selected]="telaAtual() === i" (click)="telaAtual.set(i)">{{ t.nome }}</button>
                 }
               </div>
-              @if (pr.estado === 'PROPOSTO') { <span class="selo-ia selo-simulador"><nx-icon name="flask" [size]="14" /> Gerado pelo simulador de demonstração · ainda não validado</span> }
+              @switch (pr.estado) {
+                @case ('APROVADO') { <nx-badge tom="verde">Validado pela equipe{{ pr.versao ? ' · versão ' + pr.versao : '' }}</nx-badge> }
+                @case ('REJEITADO') { <nx-badge tom="vermelho">Rejeitado pela equipe</nx-badge> }
+                @default { <span class="selo-ia selo-simulador"><nx-icon name="flask" [size]="14" /> Gerado pelo simulador de demonstração · ainda não validado</span> }
+              }
             </div>
             <div class="prototipo-palco">
               <nx-prototipo [html]="pr.telas[telaAtual()].html" [titulo]="'Protótipo: ' + pr.telas[telaAtual()].nome" />
             </div>
             <p class="mudo">É uma ideia de como o sistema pode ficar, para facilitar a conversa com a equipe. Cores e detalhes mudam no desenvolvimento.</p>
+            @if (podeValidar()) {
+              <div class="validacao" aria-label="Validação do protótipo">
+                @switch (pr.estado) {
+                  @case ('PROPOSTO') {
+                    <p class="mudo">Valide o protótipo{{ pr.versao ? ' (versão ' + pr.versao + ')' : '' }}: o documento de requisitos só sai com ele aprovado. Nada é aprovado sozinho.</p>
+                    @if (rejeitandoArtefato() === 'prototipo') {
+                      <div class="form">
+                        <input class="input" [(ngModel)]="motivoArtefato" maxlength="500" placeholder="Por que rejeitar?" aria-label="Motivo da rejeição do protótipo" [class.invalido]="erroArtefato()" />
+                        @if (erroArtefato()) { <span class="erro-campo" role="alert">{{ erroArtefato() }}</span> }
+                        <div class="form-acoes">
+                          <button type="button" class="btn btn-secundario btn-p" (click)="rejeitandoArtefato.set(null)">Cancelar</button>
+                          <button type="button" class="btn btn-perigo btn-p" [disabled]="decidindoArtefato()" (click)="decidirArtefato('prototipo', 'REJEITAR')">Rejeitar</button>
+                        </div>
+                      </div>
+                    } @else {
+                      <div class="requisito-acoes">
+                        <button type="button" class="btn btn-secundario btn-p" (click)="abrirRejeicaoArtefato('prototipo')">Rejeitar</button>
+                        <button type="button" class="btn btn-primario btn-p" [disabled]="decidindoArtefato()" (click)="decidirArtefato('prototipo', 'APROVAR')">Aprovar protótipo</button>
+                      </div>
+                    }
+                  }
+                  @case ('APROVADO') { <p class="mudo">Validado por {{ pr.decididoPor }}, {{ relativo(pr.decididoEm) }}.</p> }
+                  @case ('REJEITADO') {
+                    <p class="mudo">Rejeitado por {{ pr.decididoPor }}, {{ relativo(pr.decididoEm) }}. Motivo: {{ pr.motivoRejeicao }}.</p>
+                    <div class="requisito-acoes">
+                      <button type="button" class="btn btn-secundario btn-p" (click)="refazerPrototipo()"><nx-icon name="refresh" [size]="15" /> Gerar nova versão</button>
+                    </div>
+                    <p class="mudo">O simulador de demonstração monta as mesmas telas para o mesmo tipo de solução; para outras telas, rejeite e proponha outro tipo na aba Levantamento.</p>
+                  }
+                }
+                @if (pr.rejeicoes?.length) {
+                  <details class="validacao-historico">
+                    <summary>{{ contar(pr.rejeicoes!.length, 'rejeição anterior', 'rejeições anteriores') }}</summary>
+                    <ul>
+                      @for (rj of pr.rejeicoes; track $index) { <li class="mudo">{{ rj.versao ? 'Versão ' + rj.versao + ': ' : '' }}{{ rj.motivo }} ({{ rj.decididoPor }}, {{ dataHora(rj.decididoEm) }})</li> }
+                    </ul>
+                  </details>
+                }
+              </div>
+            }
           </section>
         } @else {
           <nx-vazio icone="monitor" titulo="Ainda não há protótipo" texto="Ele é gerado quando a entrevista termina.">
@@ -343,6 +497,25 @@
               </li>
 
               @if (s.viabilidade?.possivel !== false) {
+                <!-- Tipo de solução e protótipo (CLAUDE.md §5.7 item 4) -->
+                @let validados = d.cenario?.estado === 'APROVADO' && d.prototipo?.estado === 'APROVADO';
+                <li [class.feito]="validados" [class.atual]="s.viabilidade && !validados">
+                  <span class="passo-marca">@if (validados) { <nx-icon name="check" [size]="14" [stroke]="2.5" /> }</span>
+                  <div class="passo-corpo">
+                    <strong>A equipe valida o tipo de solução e o protótipo</strong>
+                    <p class="mudo">
+                      Tipo de solução: {{ d.cenario?.estado === 'APROVADO' ? 'validado' : d.cenario?.estado === 'REJEITADO' ? 'rejeitado, aguardando nova proposta' : 'aguardando validação' }}.
+                      Protótipo: {{ d.prototipo?.estado === 'APROVADO' ? 'validado' : d.prototipo?.estado === 'REJEITADO' ? 'rejeitado, aguardando nova versão' : 'aguardando validação' }}.
+                    </p>
+                    @if (podeValidar() && !validados) {
+                      <p class="mudo">
+                        <button type="button" class="link" (click)="irAba('levantamento')">Validar o tipo de solução</button> ·
+                        <button type="button" class="link" (click)="irAba('prototipo')">Validar o protótipo</button>
+                      </p>
+                    }
+                  </div>
+                </li>
+
                 <!-- Reunião -->
                 <li [class.feito]="s.reuniao" [class.atual]="s.viabilidade && !s.reuniao">
                   <span class="passo-marca">@if (s.reuniao) { <nx-icon name="check" [size]="14" [stroke]="2.5" /> }</span>
@@ -385,12 +558,17 @@
                     } @else if (s.reuniao && sessao.ehEquipe()) {
                       <form class="form form-inline" (ngSubmit)="planejar()" novalidate [nxRascunho]="rascunho('planejamento')" #rp="nxRascunho">
                         <label class="campo"><span>Metodologia</span>
-                          <select class="select" name="metodologia" [(ngModel)]="plano.metodologia" [class.invalido]="erros()['metodologia']">
-                            <option value="">Escolha</option>
-                            <option value="Scrum">Scrum, entregas a cada 2 semanas</option>
-                            <option value="Kanban">Kanban, fluxo contínuo</option>
-                            <option value="Cascata">Cascata, entrega única</option>
+                          <select class="select" name="metodologia" [(ngModel)]="plano.metodologia" [class.invalido]="erros()['metodologia']" [disabled]="!metodologias()?.length">
+                            <option value="">{{ metodologias() === null ? 'Carregando…' : 'Escolha' }}</option>
+                            @for (m of metodologias() ?? []; track m.id) {
+                              <option [value]="m.nome">{{ m.nome }}{{ m.descricao ? ', ' + m.descricao : '' }}</option>
+                            }
                           </select>
+                          @if (erroMetodologias()) {
+                            <p class="erro-campo" role="alert">Não foi possível carregar as metodologias: {{ erroMetodologias() }}</p>
+                          } @else if (metodologias()?.length === 0) {
+                            <p class="mudo campo-ajuda">Nenhuma metodologia ativa. {{ sessao.ehAdmin() ? 'Cadastre uma em Administração › Metodologias.' : 'Peça ao administrador para cadastrar uma.' }}</p>
+                          }
                           <nx-erro-campo [mensagens]="erros()['metodologia']" />
                         </label>
                         <div class="campos-2">
@@ -433,6 +611,35 @@
                 <h2>O que acontece agora</h2>
                 <p class="mudo">A equipe avalia, marca uma reunião com você para validar as regras e define como e quando o trabalho será feito. Você acompanha cada passo aqui e no calendário.</p>
               </section>
+
+              <!-- Desenvolvedores: administrador ou líder vincula; os demais só leem -->
+              <section class="secao" data-tour="devs">
+                <div class="secao-topo">
+                  <h2>Desenvolvedores</h2>
+                  @if (podeVincular()) {
+                    <button type="button" class="btn btn-secundario btn-p" (click)="abrirDevs()"><nx-icon name="edit" [size]="14" /> {{ d.devs?.length ? 'Alterar' : 'Vincular devs' }}</button>
+                  }
+                </div>
+                @if (d.devs?.length) {
+                  @for (g of gruposDevs(); track g.nome) {
+                    <div class="devs-grupo">
+                      @if (g.nome) { <h3>{{ g.nome }}</h3> }
+                      <ul class="devs-lista">
+                        @for (p of g.devs; track p.id) {
+                          <li class="pessoa"><nx-avatar [nome]="p.nome" [tamanho]="24" /> {{ p.nome }}</li>
+                        }
+                      </ul>
+                    </div>
+                  }
+                } @else {
+                  <p class="mudo">
+                    @if (d.estado === 'INVIAVEL') { Não se aplica: a demanda foi marcada como inviável. }
+                    @else if (podeVincular()) { Nenhum dev vinculado ainda. Escolha quem vai desenvolver esta demanda. }
+                    @else if (sessao.ehEquipe()) { Nenhum dev vinculado ainda. O administrador ou um líder de equipe faz o vínculo. }
+                    @else { A equipe ainda não definiu quem vai desenvolver. }
+                  </p>
+                }
+              </section>
             </aside>
           </div>
         } @else {
@@ -454,7 +661,7 @@
           @if (sessao.ehEquipe()) {
             <div class="barra-ferramentas">
               <p class="mudo">A IA sugere; cada requisito só vale depois de aprovado por uma pessoa.</p>
-              @if (d.respostas.length && d.solicitacao?.viabilidade?.possivel) {
+              @if ((d.respostas.length || esclarecidos().length) && d.solicitacao?.viabilidade?.possivel) {
                 <button type="button" class="btn btn-secundario" (click)="gerarRequisitos()"><nx-icon name="spark" [size]="16" /> {{ d.requisitos.length ? 'Gerar sugestões de novo' : 'Sugerir requisitos com IA' }}</button>
               }
             </div>
@@ -523,45 +730,14 @@
 
       <!-- ================= DOCUMENTO ================= -->
       @case ('documento') {
-        @if (aprovados().length) {
+        @if (temRelatorio()) {
           <div class="barra-ferramentas nao-imprimir">
-            <p class="mudo">Montado só com o que já foi aprovado.</p>
+            <p class="mudo">{{ textoRelatorio() }}</p>
             <button type="button" class="btn btn-secundario" (click)="imprimir()"><nx-icon name="printer" [size]="16" /> Imprimir ou salvar PDF</button>
           </div>
-          <article class="documento">
-            <header>
-              <p class="mudo">Documento de requisitos, {{ d.codigo }}</p>
-              <h1>{{ d.nome }}</h1>
-              <p>{{ d.descricao }}</p>
-              <dl class="documento-meta">
-                <div><dt>Solicitante</dt><dd>{{ pessoa(d.solicitanteId)?.nome }}, {{ pessoa(d.solicitanteId)?.organizacao }}</dd></div>
-                @if (pessoa(d.responsavelId); as p) { <div><dt>Responsável</dt><dd>{{ p.nome }}</dd></div> }
-                @if (d.cenario) { <div><dt>Tipo de solução</dt><dd>{{ CENARIO[d.cenario.recomendado].nome }}</dd></div> }
-                @if (d.solicitacao?.planejamento; as pl) { <div><dt>Metodologia</dt><dd>{{ pl.metodologia }}, de {{ dataCurta(pl.inicio) }} a {{ dataCurta(pl.previsao) }}</dd></div> }
-              </dl>
-            </header>
-            @for (g of requisitosPorTipo(); track g.tipo) {
-              @if (temAprovado(g.itens)) {
-                <section>
-                  <h2>Requisitos {{ g.nome.toLowerCase() }}</h2>
-                  <ol>
-                    @for (r of g.itens; track r.id) {
-                      @if (r.estado === 'APROVADO') { <li><strong>{{ r.codigo }} {{ r.titulo }}.</strong> {{ r.descricao }}</li> }
-                    }
-                  </ol>
-                </section>
-              }
-            }
-            @if (d.prototipo) {
-              <section>
-                <h2>Telas previstas</h2>
-                <p>{{ nomesTelas(d) }}. O protótipo completo está na aba Protótipo.</p>
-              </section>
-            }
-            <footer class="mudo">Gerado em {{ dataHora(d.atualizadaEm) }}. Conteúdo validado pela equipe responsável.</footer>
-          </article>
+          <nx-documento-requisitos [demanda]="d" [pessoas]="pessoas()" />
         } @else {
-          <nx-vazio icone="file" titulo="O documento ainda não está pronto" texto="Ele é montado quando a equipe aprovar os requisitos." />
+          <nx-vazio icone="file" titulo="Ainda não há o que resumir" texto="O resumo fica disponível quando a demanda tiver a necessidade descrita, respostas da entrevista ou requisitos aprovados." />
         }
       }
     }
@@ -569,3 +745,28 @@
     <div class="carregando" aria-busy="true"><span></span><span></span><span></span></div>
   }
 </div>
+
+<!-- Vincular desenvolvedores (administrador ou líder) -->
+<nx-dialog titulo="Desenvolvedores da demanda" [aberto]="editandoDevs()" (fechou)="editandoDevs.set(false)">
+  @if (d(); as dd) {
+    <p class="mudo usuario-sub">{{ dd.codigo }} · {{ dd.nome }}</p>
+    <form class="form" (ngSubmit)="salvarDevs()" novalidate>
+      @if (erroDevs()) {
+        <p class="erro-campo" role="alert">Não foi possível carregar os devs: {{ erroDevs() }}</p>
+      } @else if (devsDisponiveis() === null) {
+        <div class="carregando" aria-busy="true"><span></span><span></span><span></span></div>
+      } @else {
+        <div>
+          <nx-multisselecao rotulo="Quem vai desenvolver" [opcoes]="opcoesDevs()" [(selecionados)]="devsSel" [invalido]="!!errosDevs().length"
+            vazio="Nenhuma pessoa ativa com a função Dev. O administrador define a função na Administração."
+            ajuda="Agrupados pela equipe. Quem entrar recebe um aviso; desmarque todos para tirar o vínculo." />
+          <nx-erro-campo [mensagens]="errosDevs()" />
+        </div>
+      }
+      <div class="form-acoes">
+        <button type="button" class="btn btn-secundario" (click)="editandoDevs.set(false)">Cancelar</button>
+        <button type="submit" class="btn btn-primario" [disabled]="salvandoDevs() || devsDisponiveis() === null">{{ salvandoDevs() ? 'Salvando…' : 'Salvar' }}</button>
+      </div>
+    </form>
+  }
+</nx-dialog>

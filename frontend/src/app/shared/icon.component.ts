@@ -58,6 +58,7 @@ import { ChangeDetectionStrategy, Component, input } from '@angular/core';
         @case ('package') { <path d="m21 8-9-5-9 5v8l9 5 9-5z"/><path d="m3 8 9 5 9-5M12 13v8"/> }
         @case ('arrow-right') { <path d="M5 12h14M12 5l7 7-7 7"/> }
         @case ('flask') { <path d="M10 2v7.5L4.7 20.5a1 1 0 0 0 .9 1.5h12.8a1 1 0 0 0 .9-1.5L14 9.5V2"/><path d="M8.5 2h7M7 16h10"/> }
+        @case ('settings') { <path d="M20 7h-9M14 17H5"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/> }
         @case ('shield') { <path d="M20 13c0 5-3.5 7.5-7.7 9a1 1 0 0 1-.6 0C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.2-2.7a1.2 1.2 0 0 1 1.6 0C14.5 3.8 17 5 19 5a1 1 0 0 1 1 1z"/> }
         @default { <circle cx="12" cy="12" r="2"/> }
       }

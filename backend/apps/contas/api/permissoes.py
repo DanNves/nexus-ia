@@ -6,9 +6,9 @@ Sem esses headers (curl, testes, navegadores antigos) a requisição segue.
 A recusa é 403 e NÃO mexe no cookie: um site de terceiros não consegue forçar logout.
 """
 from django.conf import settings
-from rest_framework.permissions import BasePermission
+from rest_framework.permissions import SAFE_METHODS, BasePermission
 
-from apps.contas.domain.perfis import Perfil
+from apps.contas.services.contas import eh_administrador, eh_equipe
 from apps.core.excecoes import ErroNegocio
 
 MENSAGEM_ORIGEM_RECUSADA = 'Requisição de origem não permitida.'
@@ -31,8 +31,23 @@ class EhAdministrador(BasePermission):
     message = 'Só administradores podem gerenciar usuários.'
 
     def has_permission(self, request, view):
-        u = request.user
-        return bool(u and u.is_authenticated and u.is_active and u.is_staff and getattr(u, 'perfil', None) == Perfil.EQUIPE)
+        return eh_administrador(request.user)
+
+
+class EhEquipe(BasePermission):
+    """Consulta interna: qualquer pessoa da equipe; solicitante recebe 403."""
+
+    def has_permission(self, request, view):
+        return eh_equipe(request.user)
+
+
+class EquipeLeAdminEscreve(BasePermission):
+    """Cadastros da administração: a equipe consulta, só o administrador grava."""
+
+    def has_permission(self, request, view):
+        if request.method in SAFE_METHODS:
+            return eh_equipe(request.user)
+        return eh_administrador(request.user)
 
 
 class OrigemConfiavel(BasePermission):

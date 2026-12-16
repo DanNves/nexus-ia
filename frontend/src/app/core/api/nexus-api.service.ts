@@ -2,7 +2,7 @@ import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { EMPTY, Observable, defer, expand, filter, retry, switchMap, take, throwError, timer } from 'rxjs';
 import {
-  Atividade, Chamado, Conhecimento, Demanda, ErroApi, EstadoAtividade, Evento, FilaResumo, Job, Notificacao,
+  Atividade, Chamado, Conhecimento, Demanda, Dev, Equipe, ErroApi, EstadoAtividade, Evento, FilaResumo, Funcao, Job, Metodologia, Notificacao,
   Perfil, Pergunta, Pessoa, Prioridade, ProximaPergunta, RespostaRodada, ResultadoBusca, Solucao, StatusIa, TipoEvento, UsuarioGestao,
   VisaoGeral,
 } from './models';
@@ -23,10 +23,12 @@ export class NexusApi {
   restaurarDemo() { return this.http.post<{ ok: boolean }>(`${API}/demo/restaurar`, {}); }
 
   // Demandas
-  demandas(filtro: { q?: string; estado?: string } = {}) {
+  /** `vinculadas`: só as demandas em que estou vinculado como dev ou que têm devs das equipes que lidero. */
+  demandas(filtro: { q?: string; estado?: string; vinculadas?: boolean } = {}) {
     const params: Record<string, string> = {};
     if (filtro.q) params['q'] = filtro.q;
     if (filtro.estado) params['estado'] = filtro.estado;
+    if (filtro.vinculadas) params['vinculadas'] = '1';
     return this.http.get<Demanda[]>(`${API}/demandas`, { params });
   }
   demanda(id: string) { return this.http.get<Demanda>(`${API}/demandas/${id}`); }
@@ -39,12 +41,28 @@ export class NexusApi {
   responder(id: string, body: { perguntaId: string; valores: string[]; outro?: string; naoSei?: boolean }) {
     return this.http.post<ProximaPergunta>(`${API}/demandas/${id}/entrevista/respostas`, body);
   }
+  /** O solicitante corrige um item entendido do texto: a pergunta do tema volta. */
+  reabrirTema(id: string, tema: string) {
+    return this.http.post<ProximaPergunta>(`${API}/demandas/${id}/entrevista/esclarecidos/${encodeURIComponent(tema)}/reabrir`, {});
+  }
+  /** "Está correto": confirma a lista de entendidos (exigido para gerar o cenário sem nenhuma resposta). */
+  confirmarEntendido(id: string) { return this.http.post<Demanda>(`${API}/demandas/${id}/entrevista/esclarecidos/confirmar`, {}); }
+  /** Depois de `foraDoEscopo`: a descrição da necessidade de software; a entrevista recomeça (próxima: `precisaRodada`). */
+  descreverNecessidade(id: string, texto: string) { return this.http.post<ProximaPergunta>(`${API}/demandas/${id}/entrevista/necessidade`, { texto }); }
   /** Próxima rodada da entrevista: `{ job }` (IA gerando; acompanhe com acompanharJob) ou `{ proxima }` (pronta/roteiro). */
   pedirRodada(id: string, body: { semIa?: boolean } = {}) {
     return this.http.post<RespostaRodada>(`${API}/demandas/${id}/entrevista/rodada`, body);
   }
   gerarCenario(id: string) { return this.http.post<Job>(`${API}/demandas/${id}/cenario/gerar`, {}); }
   escolherCenario(id: string, tipo: string) { return this.http.post<Demanda>(`${API}/demandas/${id}/cenario/escolher`, { tipo }); }
+  /** Equipe valida tipo de solução ou protótipo (§5.7 item 4). Rejeitar exige motivo. */
+  decidirArtefato(id: string, artefato: 'cenario' | 'prototipo', body: { decisao: 'APROVAR' | 'REJEITAR'; motivo?: string }) {
+    return this.http.post<Demanda>(`${API}/demandas/${id}/${artefato}/decisao`, body);
+  }
+  /** Equipe, depois de rejeitar o tipo de solução: propõe um tipo do ranking para nova validação. */
+  proporCenario(id: string, tipo: string) { return this.http.post<Demanda>(`${API}/demandas/${id}/cenario/propor`, { tipo }); }
+  /** Equipe, depois de rejeitar o protótipo: nova versão para validar. */
+  refazerPrototipo(id: string) { return this.http.post<Demanda>(`${API}/demandas/${id}/prototipo/refazer`, {}); }
   encerrar(id: string, opcao: 'STAND_BY' | 'SOLICITAR') { return this.http.post<Demanda>(`${API}/demandas/${id}/encerrar`, { opcao }); }
   retomar(id: string) { return this.http.post<Demanda>(`${API}/demandas/${id}/retomar`, {}); }
   viabilidade(id: string, body: { possivel: boolean; justificativa: string }) { return this.http.post<Demanda>(`${API}/demandas/${id}/viabilidade`, body); }
@@ -54,6 +72,8 @@ export class NexusApi {
   decidirRequisito(id: string, rid: string, body: { decisao: 'APROVAR' | 'REJEITAR'; motivo?: string; titulo?: string; descricao?: string }) {
     return this.http.post<Demanda>(`${API}/demandas/${id}/requisitos/${rid}/decisao`, body);
   }
+  /** Administrador ou líder vincula os devs (lista completa; vazia remove todos). */
+  vincularDevs(id: string, devIds: string[]) { return this.http.put<Demanda>(`${API}/demandas/${id}/devs`, { devIds }); }
   iniciarDesenvolvimento(id: string) { return this.http.post<Demanda>(`${API}/demandas/${id}/iniciar`, {}); }
 
   // Atividades
@@ -105,13 +125,28 @@ export class NexusApi {
     if (filtro.ativo !== undefined) params['ativo'] = String(filtro.ativo);
     return this.http.get<UsuarioGestao[]>(`${API}/usuarios`, { params });
   }
-  criarUsuario(body: { nome: string; usuario: string; email: string; organizacao: string; perfil: Perfil; admin: boolean; senha: string }) {
+  criarUsuario(body: { nome: string; usuario: string; email: string; organizacao: string; perfil: Perfil; funcao: Funcao; admin: boolean; senha: string }) {
     return this.http.post<UsuarioGestao>(`${API}/usuarios`, body);
   }
-  alterarUsuario(id: string, body: Partial<Pick<UsuarioGestao, 'nome' | 'email' | 'organizacao' | 'perfil' | 'admin' | 'ativo'>>) {
+  alterarUsuario(id: string, body: Partial<Pick<UsuarioGestao, 'nome' | 'email' | 'organizacao' | 'perfil' | 'funcao' | 'admin' | 'ativo'>>) {
     return this.http.patch<UsuarioGestao>(`${API}/usuarios/${id}`, body);
   }
   redefinirSenha(id: string, senha: string) { return this.http.post<void>(`${API}/usuarios/${id}/senha`, { senha }); }
+
+  // Equipes, devs e metodologias (rotas reais no Django). Ler: perfil EQUIPE; criar e alterar: só administrador.
+  equipes() { return this.http.get<Equipe[]>(`${API}/equipes`); }
+  criarEquipe(body: { nome: string; descricao: string; lideres: string[]; devs: string[] }) { return this.http.post<Equipe>(`${API}/equipes`, body); }
+  /** `lideres`/`devs` substituem a lista inteira. */
+  alterarEquipe(id: string, body: Partial<{ nome: string; descricao: string; lideres: string[]; devs: string[]; ativa: boolean }>) {
+    return this.http.patch<Equipe>(`${API}/equipes/${id}`, body);
+  }
+  devs(equipeId?: string) { return this.http.get<Dev[]>(`${API}/devs`, { params: equipeId ? { equipe: equipeId } : {} }); }
+  /** Só as ativas; `todas` inclui as desativadas (só administrador). */
+  metodologias(todas = false) { return this.http.get<Metodologia[]>(`${API}/metodologias`, { params: todas ? { todas: '1' } : {} }); }
+  criarMetodologia(body: { nome: string; descricao: string }) { return this.http.post<Metodologia>(`${API}/metodologias`, body); }
+  alterarMetodologia(id: string, body: Partial<{ nome: string; descricao: string; ativa: boolean }>) {
+    return this.http.patch<Metodologia>(`${API}/metodologias/${id}`, body);
+  }
 
   // Operação longa: 202 + job_id, depois polling até CONCLUIDO/FALHOU.
   // Intervalo crescente: 1 s, 1,4 s, 2 s, 2,7 s e depois 3 s fixos. O CLAUDE.md §8 fala em "a partir de 2 s";

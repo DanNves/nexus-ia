@@ -9,12 +9,25 @@ import hashlib
 import re
 
 from apps.cenario.domain.sinais import descricao as descricao_sinal
-from apps.ia.domain.entrevista import pergunta_repetida
+from apps.ia.domain.entrevista import fala_do_processo_atual, pergunta_repetida
 from apps.ia.domain.ports import LLMProvider, ResultadoGeracao
 from apps.ia.domain.texto import (LIMITE_REPETICAO_CAUSA, LIMITE_REPETICAO_TITULO, palavras, parecido_com_algum,
                                   sem_acento)
 
 MODELO_FAKE = 'nexus-fake-1'
+
+# Simula a decisão de escopo que no provedor real é do MODELO (prompts `entrevista` v7, `requisitos` v5,
+# `sugestao_suporte` v4). Isto NÃO é regra do produto, nem deve virar: filtro por palavra derrubaria "sistema de
+# encomendas de bolos". Serve só para testes e demonstração sem internet.
+_PEDIDO_ALHEIO = re.compile(r'\b(?:receita d[eo]|piada|dever de casa|capital d[aeo])\b', re.IGNORECASE)
+_NECESSIDADE = re.compile(r'\b(?:sistema|software|aplicativo|site|cadastr\w*|controlar|organizar|agendar|encomendas?|'
+                          r'estoque|pedidos?|relat[oó]rios?|erro|falha|lentid[aã]o|tela)\b', re.IGNORECASE)
+_FORA_DO_ESCOPO = 'O texto não descreve uma necessidade de software.'
+
+
+def _fora_do_escopo(*textos) -> bool:
+    texto = ' '.join(t for t in textos if t)
+    return bool(_PEDIDO_ALHEIO.search(texto)) and not _NECESSIDADE.search(texto)
 
 
 class FakeProvider(LLMProvider):
@@ -37,6 +50,8 @@ class FakeProvider(LLMProvider):
 
 def _requisitos(entrada: dict) -> dict:
     demanda = entrada.get('demanda') or {}
+    if _fora_do_escopo(demanda.get('nome'), demanda.get('descricao'), *(demanda.get('necessidade') or [])):
+        return {'requisitos': []}
     nome = demanda.get('nome') or 'a solução'
     aprovados = {r.get('titulo', '').casefold() for r in entrada.get('requisitosAprovados', [])}
     rejeitados = [r.get('titulo', '') for r in entrada.get('requisitosRejeitados', [])]
@@ -81,6 +96,17 @@ _CAUSAS_GENERICAS = (
 
 
 def _sugestao(entrada: dict) -> dict:
+    chamado = entrada.get('chamado') or {}
+    if _fora_do_escopo(chamado.get('titulo'), chamado.get('descricao')):
+        return {
+            'categoria': 'Outro',
+            'causa': 'Possível causa: o chamado não descreve um problema da solução.',
+            'procedimento': ['Pedir ao solicitante que descreva o problema encontrado.',
+                             'Registrar no chamado o que for informado.'],
+            'confianca': 0.1,
+            'conhecimentoUsado': None,
+            'semHistorico': True,
+        }
     conhecimentos = entrada.get('conhecimentos') or []
     resolvidos = entrada.get('chamadosResolvidos') or []
     rejeitadas = [s.get('causa', '') for s in entrada.get('sugestoesRejeitadas', [])]
@@ -189,10 +215,14 @@ _ESSENCIAIS = ('usuarios', 'onde', 'internet', 'frequencia', 'integracao')
 
 # Trechos da necessidade que já respondem uma pergunta do roteiro (o fake não pergunta de novo o que já foi dito).
 _DITO_NA_NECESSIDADE = (
+    (('funcionarios', 'nossa equipe', 'da equipe'), 'usuarios', ['EQUIPE_INTERNA']),
     (('celular', 'smartphone', 'aplicativo'), 'onde', ['USO_CELULAR']),
     (('na rua', 'em campo', 'entregador', 'motorista'), 'onde', ['USO_EM_CAMPO']),
     (('sem internet', 'offline', 'sem sinal'), 'internet', ['PRECISA_OFFLINE']),
     (('madrugada', 'todo dia', 'todos os dias', 'diariamente', 'noturno'), 'frequencia', ['EXECUCAO_AGENDADA']),
+    (('o dia inteiro', 'o dia todo'), 'frequencia', ['USO_CONTINUO']),
+    (('nenhum outro programa', 'nenhum outro sistema'), 'integracao', []),
+    (('no maximo 10', 'ate 10 pessoas'), 'volume', ['POUCOS_USUARIOS']),
 )
 
 
@@ -206,6 +236,49 @@ def _ja_dito(texto: str) -> tuple[set[str], set[str]]:
     return cobertas, sinais
 
 
+def _frases(texto: str) -> list[str]:
+    return [f.strip() for f in re.split(r'(?<=[.!?])\s+|\n+', texto) if f.strip()]
+
+
+def _sem_processo_atual(texto: str) -> str:
+    """Tira as frases sobre como é feito hoje: elas não decidem como o sistema novo será usado. Mesma regra do domínio
+    ("hoje", "atualmente", "agora", "no momento", "por enquanto"), para o fake não citar o que o filtro recusaria."""
+    return '\n'.join(f for f in _frases(texto) if not fala_do_processo_atual(f))
+
+
+def _frase_com(texto: str, termos) -> str:
+    """Parte da primeira frase com algum dos termos, para citar em `trecho`, sem os marcadores de dado pessoal."""
+    alvo = [sem_acento(t) for t in termos]
+    for frase in _frases(texto):
+        for parte in re.split(r'\[[A-Z]+_\d+\]', frase):
+            if any(t in sem_acento(parte.casefold()) for t in alvo):
+                return parte.strip(' ,:;.')
+    return ''
+
+
+# Entendimento de um trecho que resolve o tema sem sinal (negação que responde a pergunta). Sem frase própria, o item
+# não sai: "O texto já responde este ponto" não diz nada ao solicitante que vai conferir (QA 16).
+_ENTENDIMENTO_SEM_SINAL = {'integracao': 'Não precisa conversar com outro sistema.'}
+
+
+def _esclarecido(texto: str) -> list[dict]:
+    itens: dict[str, dict] = {}
+    for termos, tema, marcados in _DITO_NA_NECESSIDADE:
+        trecho = _frase_com(texto, termos)
+        if not trecho:
+            continue
+        item = itens.setdefault(tema, {'tema': tema, 'entendimento': '', 'trecho': trecho[:160], 'sinais': []})
+        item['sinais'] += marcados
+        item['entendimento'] = ('; '.join(descricao_sinal(s) for s in item['sinais'])
+                                or _ENTENDIMENTO_SEM_SINAL.get(tema, ''))[:120]
+    return [i for i in itens.values() if i['entendimento']]
+
+
+def _em_conversa(enunciado: str) -> str:
+    """Modo CHAT: a mesma pergunta, dita como numa conversa."""
+    return f'Me conta: {enunciado[:1].lower()}{enunciado[1:]}'[:160]
+
+
 def _item_do_roteiro(resposta: dict) -> dict | None:
     pergunta = resposta.get('pergunta', '')
     pid = (resposta.get('id') or '').removesuffix('_detalhe')
@@ -215,10 +288,17 @@ def _item_do_roteiro(resposta: dict) -> dict | None:
 
 def _entrevista(entrada: dict) -> dict:
     demanda = entrada.get('demanda') or {}
-    respostas = entrada.get('respostas') or []
+    livres_fora = [r['id'] for r in entrada.get('respostas') or [] if r.get('id') and _fora_do_escopo(r.get('outro'))]
+    respostas = [r for r in entrada.get('respostas') or [] if r.get('id') not in livres_fora]
+    if _fora_do_escopo(demanda.get('nome'), demanda.get('descricao'), *(demanda.get('necessidade') or [])):
+        return {'jaEsclarecido': [], 'foraDoEscopo': True, 'respostasForaDoEscopo': livres_fora, 'perguntas': [],
+                'suficiente': False, 'resumo': _FORA_DO_ESCOPO, 'lacunas': []}
     rodada = entrada.get('rodada') or 1
     ultima = rodada >= (entrada.get('rodadaMaxima') or 3)
-    cobertas, sinais = _ja_dito(' '.join([*(demanda.get('necessidade') or []), demanda.get('descricao') or '']))
+    # Modo conversa: o texto livre das respostas também é lido (menos o fora do escopo).
+    livres = [r['outro'] for r in respostas if isinstance(r.get('outro'), str) and r['outro'].strip()]
+    texto = _sem_processo_atual('\n'.join([*(demanda.get('necessidade') or []), demanda.get('descricao') or '', *livres]))
+    cobertas, sinais = _ja_dito(texto)
 
     respondidas, nao_sei = set(), []
     for r in respostas:
@@ -235,8 +315,12 @@ def _entrevista(entrada: dict) -> dict:
     def aplica(p):
         return not (p.get('sem') and sinais & set(p['sem'])) and (not p.get('com') or bool(sinais & set(p['com'])))
 
+    conversa = entrada.get('modo') == 'CHAT'
+
     def montar(p, enunciado=None, sufixo=''):
-        return {'id': p['id'] + sufixo, 'enunciado': enunciado or p['enunciado'], 'ajuda': p['ajuda'],
+        texto_pergunta = enunciado or p['enunciado']
+        return {'id': p['id'] + sufixo, 'enunciado': _em_conversa(texto_pergunta) if conversa else texto_pergunta,
+                'ajuda': p['ajuda'],
                 'multipla': p['multipla'],
                 'opcoes': [{'valor': v, 'rotulo': rot, 'sinais': list(si)} for v, rot, si in p['opcoes']]}
 
@@ -245,11 +329,17 @@ def _entrevista(entrada: dict) -> dict:
     perguntas = [montar(p, p['aprofundar'], '_detalhe') for p in nao_sei
                  if rodada > 1 and p.get('aprofundar') and p['id'] not in aprofundadas]
     perguntas = (perguntas + [montar(p) for p in da_rodada])[:2 if ultima else 5]
+    leitura_final = entrada.get('leituraFinal') is True
+    if leitura_final:
+        perguntas = []
     entendido = ', '.join(descricao_sinal(x).lower() for x in sorted(sinais)) or 'ainda pouco sobre o uso'
     pendentes = [p['enunciado'] for p in abertas if p['id'] not in {q['id'] for q in perguntas}]
     return {
+        'jaEsclarecido': _esclarecido(texto),
+        'foraDoEscopo': False,
+        'respostasForaDoEscopo': livres_fora,
         'perguntas': perguntas,
-        'suficiente': ultima or not perguntas,
+        'suficiente': leitura_final or ultima or not perguntas,
         'resumo': f'{len(respostas)} resposta(s) registrada(s). Já entendemos: {entendido}.'[:400],
         'lacunas': [t[:120] for t in pendentes][:5],
     }

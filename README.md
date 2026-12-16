@@ -22,10 +22,37 @@ Plataforma inteligente de apoio ao levantamento, especificação, prototipação
 
 ## 📸 A aplicação
 
-<!-- Coloque aqui o print da tela "Visão geral" (http://localhost:4200/visao-geral), salvo como docs/img/nexus-visao-geral.png -->
 ![Painel da visão geral do NEXUS, com indicadores, gráficos de demandas e chamados e a lista do que precisa de ação](docs/img/nexus-visao-geral.png)
 
-<sub>Visão geral (painel) na visão da equipe: indicadores, demandas por etapa, chamados, movimento das últimas semanas e validação humana das sugestões da IA.</sub>
+<sub>Visão geral (painel) na visão da equipe: indicadores, ações pendentes, demandas por etapa, chamados de suporte, movimento das últimas 8 semanas e validação humana das sugestões da IA.</sub>
+
+### Telas do fluxo
+
+| Acesso (`/entrar`) | Demandas (`/demandas`) |
+|---|---|
+| ![Tela de entrada do NEXUS com autenticação e contas de demonstração](docs/img/nexus-entrar.png) | ![Lista de demandas com filtros por etapa, situação e vínculo](docs/img/nexus-demandas.png) |
+| <sub>Login real (Django + JWT) e visão do ciclo contínuo com validação humana.</sub> | <sub>Acompanhamento de demandas por etapa, situação, prioridade e filtro "Vinculadas a mim".</sub> |
+
+| Levantamento e tipo de solução (`/demandas/:id/levantamento`) | Protótipo em `iframe` isolado (`/demandas/:id/prototipo`) |
+|---|---|
+| ![Levantamento da demanda com respostas da entrevista, ranking do tipo de solução e aprovação humana](docs/img/nexus-levantamento.png) | ![Protótipo de telas gerado em HTML dentro de iframe isolado com selo de validação da equipe](docs/img/nexus-prototipo.png) |
+| <sub>Respostas do solicitante, ranking determinístico por sinais e aprovação humana obrigatória.</sub> | <sub>Telas geradas em HTML puro no padrão shadcn-dashboard, isoladas em `iframe sandbox` e validadas pela equipe.</sub> |
+
+| Solução e versões (`/solucoes/:id`) | Chamado com contexto e apoio da IA (`/fila/:id`) |
+|---|---|
+| ![Detalhe da solução com versões publicadas, demanda de origem, observadores e chamados](docs/img/nexus-solucao.png) | ![Atendimento de chamado com contexto recuperado, sugestão da IA e botões de validação humana](docs/img/nexus-chamado-ia.png) |
+| <sub>Histórico de versões, vínculo com a demanda de origem, observadores e chamados abertos.</sub> | <sub>Recuperação automática de contexto (`KB-007`, `v1.2.0`, `REQ-014`, `DEM-012`), sugestão da IA e validação humana.</sub> |
+
+<details>
+<summary>Ver também: painel na visão do solicitante (<code>/visao-geral</code>)</summary>
+
+<br/>
+
+![Painel da visão geral na visão do solicitante, com demandas em andamento, chamados e próximos compromissos](docs/img/nexus-visao-solicitante.png)
+
+<sub>Visão do solicitante: barra adaptada (Agenda, Chamados e botão Nova demanda) e acompanhamento dos próprios pedidos.</sub>
+
+</details>
 
 ---
 
@@ -72,7 +99,7 @@ A IA **nunca decide sozinha**. Ela sugere requisitos, possíveis causas e proced
 
 ## ✨ O que cada pessoa faz
 
-O NEXUS tem duas visões. Quem é da equipe alterna entre elas no topo da tela (**Cliente | Equipe**); na visão da equipe aparece uma linha roxa no topo.
+O NEXUS tem duas visões. Quem é da equipe alterna entre elas no topo da tela (**Solicitante | Equipe**); na visão da equipe aparece uma linha roxa no topo.
 
 | | 👤 Solicitante | 👥 Equipe responsável | 🛡️ Administrador |
 |---|---|---|---|
@@ -81,7 +108,7 @@ O NEXUS tem duas visões. Quem é da equipe alterna entre elas no topo da tela (
 | **Requisitos** | Recebe o documento com o que foi aprovado | Pede sugestões à IA e aprova, edita ou rejeita cada uma | Igual à equipe |
 | **Soluções** | Vê as que solicitou e as que observa (vínculo pelo e-mail) | Vê todas e gerencia observadores | Igual à equipe |
 | **Suporte** | Abre chamado e acompanha a posição na fila | Atende com o contexto recuperado e a sugestão da IA, valida e registra conhecimento | Igual à equipe |
-| **Usuários** | — | — | Cadastra pessoas, define perfil, desativa contas e redefine senhas |
+| **Administração** | — | — | Cadastra usuários (perfil e função Líder/Dev), equipes e metodologias, desativa contas e redefine senhas |
 
 ### Destaques
 
@@ -199,7 +226,7 @@ npm ci                            # só na primeira vez
 npm start                         # http://localhost:4200
 ```
 
-Abra **http://localhost:4200** e entre com `EquipeAdmin` / `123` (equipe) ou `Usuario` / `123` (cliente). Contas só de demonstração.
+Abra **http://localhost:4200** e entre com `Admin`, `EquipeAdmin` (líder e administrador), `Dev` (desenvolvedora) ou `Usuario` (solicitante), todos com senha `123`. Contas só de demonstração.
 
 ---
 
@@ -207,11 +234,11 @@ Abra **http://localhost:4200** e entre com `EquipeAdmin` / `123` (equipe) ou `Us
 
 | Parte | Situação |
 |---|---|
-| Login, cadastro, perfis e gestão de usuários | ✅ **Real** no Django |
+| Login, cadastro, perfis, usuários, equipes e metodologias | ✅ **Real** no Django |
 | IA (perguntas da entrevista, requisitos e sugestão de suporte) | ✅ **Real** (Gemini), com anonimização, validação humana, cota diária e reaproveitamento de resultados |
 | Demandas, tipo de solução, protótipo, calendário, soluções e chamados | 🧪 **Simulado** no navegador, com o mesmo contrato da API (em migração para o Django) |
 | Interface | 🎨 Padrão próprio do NEXUS (navbar horizontal), com rótulos por papel ([`docs/PERFIS.md`](docs/PERFIS.md)). O protótipo gerado para o solicitante segue o template shadcn-dashboard ([`frontend/template/`](frontend/template/README.md)) |
-| Testes do backend | ✅ 200 testes automatizados passando |
+| Testes do backend | ✅ 373 testes automatizados passando |
 
 > Os dados de demonstração são **fictícios** e não representam resultados experimentais do TCC.
 
@@ -222,7 +249,7 @@ Abra **http://localhost:4200** e entre com `EquipeAdmin` / `123` (equipe) ou `Us
 ```
 nexus-ia/
 ├── frontend/        Angular 22 (core · shared · features)
-├── backend/         Django 6.1 + DRF (apps: core, contas, ia)
+├── backend/         Django 6.1 + DRF (apps: core, contas, ia, cenario, planejamento)
 ├── docs/            documentação oficial
 ├── CLAUDE.md        especificação mestra do projeto
 └── README.md

@@ -1,7 +1,10 @@
 import uuid
 
 from django.conf import settings
+from django.core.exceptions import ValidationError
 from django.db import models
+
+from apps.core.domain.nomes import chave_de_nome
 
 
 class ModeloBase(models.Model):
@@ -13,6 +16,35 @@ class ModeloBase(models.Model):
 
     class Meta:
         abstract = True
+
+
+class CatalogoBase(ModeloBase):
+    """Registro de catálogo com nome único, sem diferenciar maiúsculas. Nunca é apagado, só desativado."""
+
+    nome = models.CharField(max_length=120)
+    nome_chave = models.CharField(max_length=360, unique=True, editable=False)  # casefold pode triplicar o tamanho
+    descricao = models.TextField(blank=True)
+    ativa = models.BooleanField(default=True)
+
+    class Meta:
+        abstract = True
+
+    @classmethod
+    def nome_em_uso(cls, nome: str, exceto=None) -> bool:
+        return cls.objects.filter(nome_chave=chave_de_nome(nome)).exclude(pk=exceto).exists()
+
+    def clean(self):
+        # `nome_chave` não aparece nos formulários do admin: sem isto, nome repetido viraria erro 500 lá.
+        super().clean()
+        if self.nome and self.nome_em_uso(self.nome, exceto=self.pk):
+            raise ValidationError({'nome': 'Este nome já está em uso.'})
+
+    def save(self, *args, **kwargs):
+        self.nome_chave = chave_de_nome(self.nome)
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return self.nome
 
 
 class _AuditoriaQuerySet(models.QuerySet):

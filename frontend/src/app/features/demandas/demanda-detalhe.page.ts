@@ -2,16 +2,19 @@ import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, injec
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { Router, RouterLink } from '@angular/router';
 import { FormsModule } from '@angular/forms';
-import { Observable, Subscription, finalize, forkJoin, of, switchMap } from 'rxjs';
+import { Observable, Subscription, finalize, forkJoin, map, of, switchMap } from 'rxjs';
 import { NexusApi, lerErro } from '../../core/api/nexus-api.service';
-import { Atividade, Demanda, Job, Pergunta, Pessoa, ProximaPergunta, Requisito, StatusIa, TipoCenario } from '../../core/api/models';
+import { Atividade, Demanda, Dev, Job, Metodologia, Pergunta, Pessoa, ProximaPergunta, Requisito, Resumo, StatusIa, TipoCenario } from '../../core/api/models';
+import { OpcaoMulti } from '../../shared/ui/multisselecao.component';
 import { SessionService } from '../../core/session.service';
 import { UI } from '../../shared/ui/ui.components';
 import { ToastService } from '../../shared/ui/toast.service';
 import { RASCUNHO, RascunhoService } from '../../shared/rascunho/rascunho';
+import { DocumentoRequisitosComponent } from './documento-requisitos.component';
 import {
-  CENARIO, ESTADO_ATIVIDADE, ESTADO_DEMANDA, PRIORIDADE, dataCurta, dataHora, paraInputData, paraInputDataHora, relativo,
+  CENARIO, ESTADO_ATIVIDADE, ESTADO_DEMANDA, PRIORIDADE, TEMA_ENTREVISTA, dataCurta, dataHora, paraInputData, paraInputDataHora, relativo,
 } from '../../shared/labels';
+import { baseDoCenario, contar, indefinicaoCenario } from '../../shared/relatorio';
 
 type Aba = 'resumo' | 'levantamento' | 'prototipo' | 'solicitacao' | 'requisitos' | 'documento';
 
@@ -42,7 +45,7 @@ interface EscolhaSalva { perguntaId: string; valores: string[]; outro: string; u
 
 @Component({
   selector: 'nx-demanda-detalhe',
-  imports: [RouterLink, FormsModule, ...UI, ...RASCUNHO],
+  imports: [RouterLink, FormsModule, ...UI, ...RASCUNHO, DocumentoRequisitosComponent],
   templateUrl: './demanda-detalhe.page.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
@@ -67,9 +70,11 @@ export class DemandaDetalhePage {
   readonly ESTADO_ATIVIDADE = ESTADO_ATIVIDADE;
   readonly PRIORIDADE = PRIORIDADE;
   readonly CENARIO = CENARIO;
+  readonly TEMA_ENTREVISTA = TEMA_ENTREVISTA;
   readonly dataCurta = dataCurta;
   readonly dataHora = dataHora;
   readonly relativo = relativo;
+  readonly contar = contar;
 
   // Entrevista
   readonly pergunta = signal<Pergunta | null>(null);
@@ -85,9 +90,24 @@ export class DemandaDetalhePage {
   readonly naoSei = signal(false);
   /** Motivo de as perguntas atuais virem do roteiro padrão (linha discreta na tela). */
   readonly motivoRoteiro = signal('');
+  /** A IA indicou que o texto não descreve uma necessidade de software: a entrevista espera a descrição. */
+  readonly foraDoEscopo = signal(false);
+  novaNecessidade = '';
+  readonly erroNecessidade = signal('');
+  readonly enviandoNecessidade = signal(false);
+  /** Um pedido de "Corrigir" ou "Está correto" por vez (QA 13: duplo clique). */
+  readonly corrigindo = signal(false);
+  readonly confirmando = signal(false);
   /** "O que já entendemos" da última rodada gerada (IA ou simulador); o roteiro padrão não tem resumo. */
   readonly resumoEntrevista = computed(() =>
     [...(this.d()?.entrevista?.rodadas ?? [])].reverse().find((r) => r.fonte !== 'ROTEIRO' && !!r.resumo));
+  /** O que já ficou claro pelo texto da demanda: estas perguntas não foram feitas. */
+  readonly esclarecidos = computed(() => this.d()?.entrevista?.esclarecidos ?? []);
+  /** Item lido pela IA dá o rótulo da lista; sem nenhum, a leitura foi do simulador ou da regra fixa. */
+  readonly origemEsclarecidos = computed(() => {
+    const itens = this.esclarecidos();
+    return itens.find((e) => e.origem === 'IA') ?? itens[0];
+  });
   /** Rodada da IA em preparo: etapa do job para o estado de espera. */
   readonly preparando = signal<{ etapa: string; percentual: number } | null>(null);
   readonly statusIa = signal<StatusIa | null>(null);
@@ -113,6 +133,40 @@ export class DemandaDetalhePage {
   viab = { possivel: null as boolean | null, justificativa: '' };
   reuniao = { data: '', local: 'Videochamada', pauta: 'Validar as regras de negócio com o solicitante.' };
   plano = { metodologia: '', inicio: '', previsao: '' };
+  /** Metodologias ativas (GET /metodologias, cadastradas na Administração). `null` = não carregou. */
+  readonly metodologias = signal<Metodologia[] | null>(null);
+  readonly erroMetodologias = signal('');
+
+  // Desenvolvedores vinculados: administrador ou líder edita; o resto da equipe e o solicitante só leem.
+  /** Devs ativos com as equipes (GET /devs, só equipe). `null` = não carregou (solicitante ou erro). */
+  readonly devsDisponiveis = signal<Dev[] | null>(null);
+  readonly erroDevs = signal('');
+  readonly editandoDevs = signal(false);
+  readonly devsSel = signal<string[]>([]);
+  readonly salvandoDevs = signal(false);
+  readonly errosDevs = signal<string[]>([]);
+  readonly podeVincular = computed(() => {
+    const d = this.d();
+    return !!d?.solicitacao && d.estado !== 'INVIAVEL' && this.sessao.podeVincularDevs();
+  });
+  /** Devs da demanda por equipe (a pessoa aparece em cada equipe ativa em que está). Sem /devs, uma lista só. */
+  readonly gruposDevs = computed(() => agruparPorEquipe(this.d()?.devs ?? [], this.devsDisponiveis()));
+  /** Opções do editor: devs ativos por equipe, mais os já vinculados que deixaram de ser devs ativos (para tirar). */
+  readonly opcoesDevs = computed<OpcaoMulti[]>(() => {
+    const todos = this.devsDisponiveis() ?? [];
+    const opcoes: OpcaoMulti[] = [];
+    for (const g of agruparPorEquipe(todos, todos)) g.devs.forEach((p) => opcoes.push({ id: p.id, nome: p.nome, grupo: g.nome }));
+    for (const p of this.d()?.devs ?? []) {
+      if (!todos.some((x) => x.id === p.id)) opcoes.push({ id: p.id, nome: p.nome, detalhe: 'não é mais dev ativo', grupo: 'Indisponíveis' });
+    }
+    return opcoes;
+  });
+
+  // Validação de tipo de solução e protótipo pela equipe
+  readonly rejeitandoArtefato = signal<'cenario' | 'prototipo' | null>(null);
+  motivoArtefato = '';
+  readonly erroArtefato = signal('');
+  readonly decidindoArtefato = signal(false);
 
   // Requisitos
   readonly editando = signal<string | null>(null);
@@ -145,6 +199,48 @@ export class DemandaDetalhePage {
 
   readonly aprovados = computed(() => (this.d()?.requisitos ?? []).filter((r) => r.estado === 'APROVADO'));
   readonly propostos = computed(() => (this.d()?.requisitos ?? []).filter((r) => r.estado === 'PROPOSTO').length);
+  /**
+   * "Documento de requisitos" só com todas as condições do autor (viabilidade possível, metodologia e datas, requisitos
+   * aprovados sem nenhum proposto, tipo de solução e protótipo validados). A conta é do servidor (`relatorio`).
+   */
+  readonly documentoPronto = computed(() => !!this.d()?.relatorio?.documento);
+  /** Já há o que extrair (QA 1: requisito aprovado também conta, mesmo sem fontes nem respostas). */
+  readonly temRelatorio = computed(() => {
+    const d = this.d();
+    return !!d && (d.fontes.length > 0 || d.respostas.length > 0 || this.esclarecidos().length > 0 || this.aprovados().length > 0 || !!d.cenario);
+  });
+  /** Frase da barra do Documento: o que é o relatório agora e o que falta. */
+  readonly textoRelatorio = computed(() => {
+    const d = this.d();
+    if (!d) return '';
+    if (this.documentoPronto()) return 'Resumo, levantamento, solução, planejamento e requisitos aprovados, tudo validado pela equipe, em um só documento.';
+    if (d.estado === 'INVIAVEL') return 'Resumo final: a equipe marcou esta demanda como inviável, então não haverá documento de requisitos.';
+    const faltam = (d.relatorio?.faltam ?? []).map((f) => f.replace(/\.$/, '').toLowerCase());
+    return `Resumo do que já existe. Vira documento de requisitos quando tudo estiver validado${faltam.length ? `. Falta: ${faltam.join('; ')}` : ''}.`;
+  });
+  /** De onde vieram os sinais do cenário, para o selo (PO B2). */
+  readonly baseCenario = computed(() => { const d = this.d(); return d ? baseDoCenario(d) : ''; });
+  /** Sem sinais ou empate: a recomendação não é clara (QA 15). */
+  readonly indefinicao = computed(() => indefinicaoCenario(this.d()?.cenario));
+  /** Sem nenhuma resposta, o cenário sai do texto: o solicitante confirma a lista antes (decisão do autor, 2026-11-06). */
+  readonly precisaConfirmar = computed(() => {
+    const d = this.d();
+    return !!d && this.podeEditarLevantamento() && !d.cenario && !d.respostas.length && this.esclarecidos().length > 0 && !d.entrevista?.entendidoConfirmadoEm;
+  });
+  /** "Com base no seu texto e nas 3 respostas" (QA 8). */
+  readonly baseRecomendacao = computed(() => {
+    const d = this.d();
+    if (!d) return '';
+    const n = d.respostas.length;
+    const resp = n === 0 ? '' : n === 1 ? 'na sua resposta' : `nas ${n} respostas`;
+    if (this.esclarecidos().length) return resp ? `Com base no seu texto e ${resp}` : 'Com base no seu texto';
+    return `Com base ${resp || 'no que você respondeu'}`;
+  });
+  /** Equipe valida tipo de solução e protótipo depois da solicitação, fora de uma demanda inviável. */
+  readonly podeValidar = computed(() => {
+    const d = this.d();
+    return !!d && this.sessao.ehEquipe() && !!d.solicitacao && d.estado !== 'INVIAVEL';
+  });
 
   /** Barra única de etapas: substitui a antiga linha do tempo + abas (CLAUDE.md §11). */
   readonly etapas = computed<Etapa[]>(() => {
@@ -160,12 +256,15 @@ export class DemandaDetalhePage {
     else if (!LEVANTANDO.includes(e)) lev = { situacao: 'feito', status: 'Concluído' };
     else if (!this.souSolicitante()) lev = { situacao: 'atual', status: 'Solicitante respondendo' };
     else if (d.cenario) lev = { situacao: 'atual', status: 'Escolha como seguir' };
-    else if (d.respostas.length) lev = { situacao: 'atual', status: `${d.respostas.length} respondidas` };
+    else if (d.respostas.length) lev = { situacao: 'atual', status: contar(d.respostas.length, 'respondida', 'respondidas') };
     else lev = { situacao: 'atual', status: 'Comece por aqui' };
 
-    const proto: Pick<Etapa, 'situacao' | 'status'> = d.prototipo
-      ? { situacao: 'feito', status: d.prototipo.estado === 'PROPOSTO' ? 'Sugestão pronta' : 'Validado' }
-      : { situacao: 'espera', status: 'Após as perguntas' };
+    const proto: Pick<Etapa, 'situacao' | 'status'> = !d.prototipo
+      ? { situacao: 'espera', status: 'Após as perguntas' }
+      : d.prototipo.estado === 'APROVADO' ? { situacao: 'feito', status: 'Validado' }
+      : d.prototipo.estado === 'REJEITADO' ? { situacao: 'atual', status: 'Rejeitado' }
+      : this.podeValidar() ? { situacao: 'atual', status: 'Para validar' }
+      : { situacao: 'feito', status: 'Sugestão pronta' };
 
     let sol: Pick<Etapa, 'situacao' | 'status'>;
     if (!d.solicitacao) sol = { situacao: 'espera', status: 'Não enviada' };
@@ -176,12 +275,14 @@ export class DemandaDetalhePage {
 
     let req: Pick<Etapa, 'situacao' | 'status'>;
     if (equipe && propostos) req = { situacao: 'atual', status: `${propostos} para validar` };
-    else if (aprovados) req = { situacao: 'feito', status: `${aprovados} aprovados` };
+    else if (aprovados) req = { situacao: 'feito', status: contar(aprovados, 'aprovado', 'aprovados') };
+    else if (e === 'INVIAVEL') req = { situacao: 'espera', status: 'Não se aplica' };
     else req = { situacao: 'espera', status: d.solicitacao?.viabilidade?.possivel ? 'Em elaboração' : 'Após a análise' };
 
-    const doc: Pick<Etapa, 'situacao' | 'status'> = aprovados
+    const doc: Pick<Etapa, 'situacao' | 'status'> = this.documentoPronto()
       ? { situacao: 'feito', status: 'Disponível' }
-      : { situacao: 'espera', status: 'Após os requisitos' };
+      : e === 'INVIAVEL' ? { situacao: 'espera', status: 'Resumo final' }
+      : { situacao: 'espera', status: this.temRelatorio() ? 'Resumo disponível' : 'Após os requisitos' };
 
     return [
       { id: 'resumo', rotulo: 'Resumo', situacao: 'espera', status: 'Visão da demanda' },
@@ -207,17 +308,17 @@ export class DemandaDetalhePage {
         : { titulo: 'Em stand-by', texto: 'O solicitante guardou a demanda para decidir depois.', icone: 'pause', tom: 'neutra' };
     }
     if (LEVANTANDO.includes(e)) {
-      if (!meu) return { titulo: 'O solicitante ainda está no levantamento', texto: `${d.respostas.length} perguntas respondidas até agora. A demanda chega para a equipe quando ele enviar a solicitação.`, icone: 'clock', tom: 'neutra' };
+      if (!meu) return { titulo: 'O solicitante ainda está no levantamento', texto: `${contar(d.respostas.length, 'pergunta respondida', 'perguntas respondidas')} até agora. A demanda chega para a equipe quando ele enviar a solicitação.`, icone: 'clock', tom: 'neutra' };
       if (d.cenario) return { titulo: 'Falta escolher como seguir', texto: 'Veja o tipo de solução recomendado e o protótipo, e decida entre stand-by ou enviar para a equipe.', icone: 'send', tom: 'acao', acao: { rotulo: 'Decidir', aba: 'levantamento' } };
       return d.respostas.length
-        ? { titulo: 'Continue o levantamento', texto: `${d.respostas.length} perguntas respondidas. Suas respostas ficam salvas: continue de onde parou.`, icone: 'spark', tom: 'acao', acao: { rotulo: 'Continuar', aba: 'levantamento' } }
+        ? { titulo: 'Continue o levantamento', texto: `${contar(d.respostas.length, 'pergunta respondida', 'perguntas respondidas')}. Suas respostas ficam salvas: continue de onde parou.`, icone: 'spark', tom: 'acao', acao: { rotulo: 'Continuar', aba: 'levantamento' } }
         : { titulo: 'Responda algumas perguntas rápidas', texto: 'São perguntas simples, com opções, para entender o que se encaixa na sua necessidade.', icone: 'spark', tom: 'acao', acao: { rotulo: 'Começar', aba: 'levantamento' } };
     }
     if (e === 'INVIAVEL') {
       return { titulo: 'A equipe marcou como inviável', texto: s?.viabilidade?.justificativa ?? '', icone: 'x-circle', tom: 'erro', acao: { rotulo: 'Ver detalhes', aba: 'solicitacao' } };
     }
     if (equipe && this.propostos()) {
-      return { titulo: `${this.propostos()} requisitos aguardando sua validação`, texto: 'Aprove, edite ou rejeite cada sugestão. Nada é aprovado sozinho.', icone: 'check-circle', tom: 'acao', acao: { rotulo: 'Validar', aba: 'requisitos' } };
+      return { titulo: `${contar(this.propostos(), 'requisito aguardando', 'requisitos aguardando')} sua validação`, texto: 'Aprove, edite ou rejeite cada sugestão. Nada é aprovado sozinho.', icone: 'check-circle', tom: 'acao', acao: { rotulo: 'Validar', aba: 'requisitos' } };
     }
     if (e === 'SOLICITADO' || e === 'EM_ANALISE') {
       if (equipe && !s?.viabilidade) return { titulo: 'Avalie se é possível fazer', texto: 'Marque a viabilidade com uma justificativa. Depois, agende a reunião com o solicitante.', icone: 'send', tom: 'acao', acao: { rotulo: 'Avaliar', aba: 'solicitacao' } };
@@ -229,6 +330,11 @@ export class DemandaDetalhePage {
         ? { titulo: 'Defina a metodologia e as datas', texto: s?.reuniao ? `Reunião em ${dataHora(s.reuniao.data)}.` : '', icone: 'calendar', tom: 'acao', acao: { rotulo: 'Planejar', aba: 'solicitacao' } }
         : { titulo: 'Reunião marcada', texto: s?.reuniao ? `${dataHora(s.reuniao.data)}. ${s.reuniao.pauta}` : '', icone: 'calendar', tom: 'neutra', acao: { rotulo: 'Ver detalhes', aba: 'solicitacao' } };
     }
+    // Tipo de solução e protótipo também passam pela equipe (§5.7 item 4) depois de a demanda ser possível.
+    if (equipe && s?.viabilidade?.possivel && (d.cenario?.estado !== 'APROVADO' || d.prototipo?.estado !== 'APROVADO') && ['PLANEJADO', 'EM_DESENVOLVIMENTO'].includes(e)) {
+      const aba: Aba = d.cenario?.estado !== 'APROVADO' ? 'levantamento' : 'prototipo';
+      return { titulo: 'Valide o tipo de solução e o protótipo', texto: 'O documento de requisitos só sai com os dois validados pela equipe. Aprove ou rejeite com motivo.', icone: 'check-circle', tom: 'acao', acao: { rotulo: 'Validar', aba } };
+    }
     if (e === 'PLANEJADO') {
       if (equipe) {
         return this.aprovados().length
@@ -238,11 +344,16 @@ export class DemandaDetalhePage {
       const pl = s?.planejamento;
       return { titulo: 'Trabalho planejado', texto: pl ? `${pl.metodologia}, de ${dataCurta(pl.inicio)} a ${dataCurta(pl.previsao)}.` : '', icone: 'calendar', tom: 'neutra' };
     }
+    const verRelatorio = this.documentoPronto() ? 'Ver documento' : 'Ver resumo';
     if (e === 'EM_DESENVOLVIMENTO') {
-      return { titulo: 'Em desenvolvimento', texto: 'O documento de requisitos reúne tudo o que foi aprovado.', icone: 'play', tom: 'ok', acao: this.aprovados().length ? { rotulo: 'Ver documento', aba: 'documento' } : undefined };
+      return {
+        titulo: 'Em desenvolvimento',
+        texto: this.documentoPronto() ? 'O documento de requisitos reúne tudo o que foi validado pela equipe.' : 'O resumo da demanda mostra o que já foi aprovado; o documento de requisitos sai quando tudo estiver validado.',
+        icone: 'play', tom: 'ok', acao: { rotulo: verRelatorio, aba: 'documento' },
+      };
     }
     if (e === 'ENTREGUE') {
-      return { titulo: 'Entregue', texto: 'A solução foi publicada. Se algo não funcionar, abra um chamado pela solução.', icone: 'check-circle', tom: 'ok', acao: { rotulo: 'Ver documento', aba: 'documento' } };
+      return { titulo: 'Entregue', texto: 'A solução foi publicada. Se algo não funcionar, abra um chamado pela solução.', icone: 'check-circle', tom: 'ok', acao: { rotulo: verRelatorio, aba: 'documento' } };
     }
     return null;
   });
@@ -272,6 +383,42 @@ export class DemandaDetalhePage {
     forkJoin({ d: this.api.demanda(id), p: this.api.pessoas(), a: atividades$ }).subscribe({
       next: ({ d, p, a }) => { this.d.set(d); this.pessoas.set(p); this.atividades.set(a); this.prepararFormularios(d); },
       error: (e) => this.erroCarga.set(lerErro(e).mensagem),
+    });
+    this.carregarApoioEquipe();
+  }
+
+  /** Metodologias e devs (rotas reais, só equipe). Falha aqui não impede de ver a demanda: a tela avisa onde precisa. */
+  private carregarApoioEquipe() {
+    this.metodologias.set(null);
+    this.devsDisponiveis.set(null);
+    this.erroDevs.set('');
+    if (!this.sessao.ehEquipe()) return;
+    this.erroMetodologias.set('');
+    this.api.metodologias().subscribe({ next: (m) => this.metodologias.set(m), error: (e) => { this.metodologias.set([]); this.erroMetodologias.set(lerErro(e).mensagem); } });
+    this.api.devs().subscribe({ next: (l) => this.devsDisponiveis.set(l), error: (e) => this.erroDevs.set(lerErro(e).mensagem) });
+  }
+
+  abrirDevs() {
+    this.devsSel.set((this.d()?.devs ?? []).map((p) => p.id));
+    this.errosDevs.set([]);
+    this.editandoDevs.set(true);
+    if (!this.devsDisponiveis()) this.api.devs().subscribe({ next: (l) => { this.devsDisponiveis.set(l); this.erroDevs.set(''); }, error: (e) => this.erroDevs.set(lerErro(e).mensagem) });
+  }
+
+  nomesDevs(d: Demanda) { return (d.devs ?? []).map((p) => p.nome).join(', '); }
+
+  salvarDevs() {
+    const d = this.d();
+    if (!d) return;
+    this.salvandoDevs.set(true);
+    this.api.vincularDevs(d.id, [...new Set(this.devsSel())]).pipe(finalize(() => this.salvandoDevs.set(false))).subscribe({
+      next: (nd) => {
+        const n = nd.devs?.length ?? 0;
+        this.d.set(nd);
+        this.editandoDevs.set(false);
+        this.toast.ok(n ? `${contar(n, 'dev vinculado', 'devs vinculados')} a esta demanda.` : 'Nenhum dev vinculado a esta demanda agora.');
+      },
+      error: (e) => { const er = lerErro(e); this.errosDevs.set(er.campos?.['devIds'] ?? []); this.toast.erro(er.mensagem); },
     });
   }
 
@@ -318,6 +465,7 @@ export class DemandaDetalhePage {
 
   private aplicarPergunta(r: ProximaPergunta) {
     this.motivoRoteiro.set(r.roteiro ?? '');
+    this.foraDoEscopo.set(!!r.foraDoEscopo);
     if (r.precisaRodada) { this.pedirRodada(); return; }
     this.pedidosSeguidos = 0;
     this.pergunta.set(r.pergunta ?? null);
@@ -337,6 +485,27 @@ export class DemandaDetalhePage {
       this.usarOutro.set(salvo.valor.usarOutro);
       this.naoSei.set(!!salvo.valor.naoSei && !validos.length && !salvo.valor.usarOutro);
     }
+  }
+
+  /** Depois de `foraDoEscopo`: manda a descrição da necessidade de software e segue com a entrevista. */
+  enviarNecessidade() {
+    const d = this.d();
+    const texto = this.novaNecessidade.trim();
+    if (!d || this.enviandoNecessidade()) return;
+    // Mesmas regras do servidor: 20 a 4.000 caracteres.
+    if (texto.length < 20) { this.erroNecessidade.set('Descreva em pelo menos 20 caracteres o que o sistema deve fazer.'); return; }
+    if (texto.length > 4000) { this.erroNecessidade.set('Use no máximo 4.000 caracteres.'); return; }
+    this.erroNecessidade.set('');
+    this.enviandoNecessidade.set(true);
+    this.api.descreverNecessidade(d.id, texto).pipe(finalize(() => this.enviandoNecessidade.set(false))).subscribe({
+      next: (r) => {
+        this.novaNecessidade = '';
+        this.api.demanda(d.id).subscribe((nd) => this.d.set(nd));
+        this.pedidosSeguidos = 0;
+        this.aplicarPergunta(r);
+      },
+      error: (e) => { const er = lerErro(e); this.erroNecessidade.set(er.campos?.['texto']?.[0] ?? er.mensagem); },
+    });
   }
 
   /**
@@ -365,6 +534,8 @@ export class DemandaDetalhePage {
       next: (r) => {
         if (r === undefined) return;
         this.preparando.set(null);
+        // A rodada trouxe resumo e o que foi entendido do texto: a tela lê isso da demanda.
+        this.api.demanda(d.id).pipe(takeUntilDestroyed(this.destroyRef)).subscribe((nd) => this.d.set(nd));
         if (r) { this.atualizarStatusIa(); this.aplicarPergunta(r); } else this.carregarPergunta();
       },
       error: (e) => {
@@ -448,6 +619,7 @@ export class DemandaDetalhePage {
       next: (p) => {
         this.pergunta.set(p);
         this.entrevistaFim.set(false);
+        this.foraDoEscopo.set(false);
         this.motivoRoteiro.set('');
         this.escolhidas.set(r.valores);
         this.outro = r.outro ?? '';
@@ -456,6 +628,39 @@ export class DemandaDetalhePage {
         this.erroPergunta.set('');
         this.progresso.set({ respondidas: d.respostas.indexOf(r), estimadas: this.progresso().estimadas });
       },
+      error: (e) => this.toast.erro(lerErro(e).mensagem),
+    });
+  }
+
+  /** O entendimento está errado: tira do cenário, faz a pergunta do tema e descarta as respostas que dependiam dele. */
+  corrigirEsclarecido(tema: string) {
+    const d = this.d();
+    if (!d || this.corrigindo()) return;
+    this.rodada$?.unsubscribe();
+    this.preparando.set(null);
+    this.corrigindo.set(true);
+    const antes = d.respostas.length;
+    this.api.reabrirTema(d.id, tema).pipe(
+      switchMap((r) => this.api.demanda(d.id).pipe(map((nd) => ({ r, nd })))),
+      finalize(() => this.corrigindo.set(false)),
+    ).subscribe({
+      next: ({ r, nd }) => {
+        this.d.set(nd);
+        const descartadas = antes - nd.respostas.length;
+        if (descartadas > 0) this.toast.ok(`${contar(descartadas, 'resposta dependia', 'respostas dependiam')} desse ponto e ${descartadas === 1 ? 'foi descartada' : 'foram descartadas'}.`);
+        this.aplicarPergunta(r);
+      },
+      error: (e) => this.toast.erro(lerErro(e).mensagem),
+    });
+  }
+
+  /** "Está correto": o solicitante confirma o que foi entendido do texto (exigido sem nenhuma resposta). */
+  confirmarEntendido() {
+    const d = this.d();
+    if (!d || this.confirmando()) return;
+    this.confirmando.set(true);
+    this.api.confirmarEntendido(d.id).pipe(finalize(() => this.confirmando.set(false))).subscribe({
+      next: (nd) => { this.d.set(nd); this.toast.ok('Pontos confirmados. Agora você pode ver a recomendação.'); },
       error: (e) => this.toast.erro(lerErro(e).mensagem),
     });
   }
@@ -499,6 +704,49 @@ export class DemandaDetalhePage {
   }
 
   // ---------- Equipe ----------
+
+  abrirRejeicaoArtefato(a: 'cenario' | 'prototipo') {
+    this.motivoArtefato = '';
+    this.erroArtefato.set('');
+    this.rejeitandoArtefato.set(a);
+  }
+
+  /** Aprovar ou rejeitar (motivo obrigatório, §6) o tipo de solução ou o protótipo. */
+  decidirArtefato(a: 'cenario' | 'prototipo', decisao: 'APROVAR' | 'REJEITAR') {
+    const d = this.d();
+    if (!d || this.decidindoArtefato()) return;
+    const motivo = this.motivoArtefato.trim();
+    if (decisao === 'REJEITAR' && motivo.length < 5) { this.erroArtefato.set('Informe o motivo da rejeição (pelo menos 5 caracteres).'); return; }
+    if (decisao === 'REJEITAR' && motivo.length > 500) { this.erroArtefato.set('Use no máximo 500 caracteres.'); return; }
+    this.decidindoArtefato.set(true);
+    const nome = a === 'cenario' ? 'Tipo de solução' : 'Protótipo';
+    this.api.decidirArtefato(d.id, a, decisao === 'REJEITAR' ? { decisao, motivo } : { decisao }).pipe(finalize(() => this.decidindoArtefato.set(false))).subscribe({
+      next: (nd) => {
+        this.d.set(nd);
+        this.rejeitandoArtefato.set(null);
+        this.toast.ok(decisao === 'APROVAR' ? `${nome} validado.` : `${nome} rejeitado. O motivo ficou registrado.`);
+      },
+      error: (e) => { const er = lerErro(e); this.erroArtefato.set(er.campos?.['motivo']?.[0] ?? er.mensagem); },
+    });
+  }
+
+  proporCenario(tipo: TipoCenario) {
+    const d = this.d();
+    if (!d) return;
+    this.api.proporCenario(d.id, tipo).subscribe({
+      next: (nd) => { this.d.set(nd); this.telaAtual.set(0); this.toast.ok(`"${CENARIO[tipo].nome}" proposto para nova validação.`); },
+      error: (e) => this.toast.erro(lerErro(e).mensagem),
+    });
+  }
+
+  refazerPrototipo() {
+    const d = this.d();
+    if (!d) return;
+    this.api.refazerPrototipo(d.id).subscribe({
+      next: (nd) => { this.d.set(nd); this.telaAtual.set(0); this.toast.ok('Nova versão do protótipo pronta para validar.'); },
+      error: (e) => this.toast.erro(lerErro(e).mensagem),
+    });
+  }
 
   private salvar(req: Observable<Demanda>, msg: string, rascunho?: string) {
     this.salvando.set(true);
@@ -556,7 +804,11 @@ export class DemandaDetalhePage {
 
   gerarRequisitos() {
     const d = this.d();
-    if (d) this.rodarJob(this.api.gerarRequisitos(d.id), 'Requisitos sugeridos. Revise cada um antes de aprovar.');
+    if (!d) return;
+    this.rodarJob(this.api.gerarRequisitos(d.id), (nd) => {
+      const novos = nd.requisitos.filter((r) => r.estado === 'PROPOSTO').length;
+      return novos ? `${contar(novos, 'requisito sugerido', 'requisitos sugeridos')}. Revise cada um antes de aprovar.` : 'A IA não sugeriu requisitos novos.';
+    });
   }
 
   aprovar(r: Requisito, editado = false) {
@@ -594,19 +846,22 @@ export class DemandaDetalhePage {
     });
   }
 
-  temAprovado(itens: Requisito[]) { return itens.some((i) => i.estado === 'APROVADO'); }
-  nomesTelas(d: Demanda) { return (d.prototipo?.telas ?? []).map((t) => t.nome).join(', '); }
+  /** O título da aba vira o nome sugerido do PDF. */
+  imprimir() {
+    const titulo = document.title;
+    document.title = `${this.d()?.codigo} - ${this.documentoPronto() ? 'Documento de requisitos' : 'Resumo da demanda'}`;
+    window.print();
+    document.title = titulo;
+  }
 
-  imprimir() { window.print(); }
-
-  private rodarJob(inicio: Observable<Job>, msg: string) {
+  private rodarJob(inicio: Observable<Job>, msg: string | ((d: Demanda) => string)) {
     const d = this.d();
     if (!d) return;
     inicio.pipe(switchMap((j) => { this.job.set(j); return this.api.acompanharJob(j.id); })).subscribe({
       next: (j) => {
         this.job.set(j);
         if (j.estado === 'CONCLUIDO') {
-          this.api.demanda(d.id).subscribe((nd) => { this.d.set(nd); this.job.set(null); this.entrevistaFim.set(false); this.toast.ok(msg); });
+          this.api.demanda(d.id).subscribe((nd) => { this.d.set(nd); this.job.set(null); this.entrevistaFim.set(false); this.toast.ok(typeof msg === 'string' ? msg : msg(nd)); });
         }
         if (j.estado === 'FALHOU') { this.job.set(null); this.toast.erro(j.erro ?? 'A geração falhou. Tente de novo.'); }
       },
@@ -614,3 +869,22 @@ export class DemandaDetalhePage {
     });
   }
 }
+
+/** Agrupa pessoas pelas equipes ativas de cada uma (de /devs). Quem não está em nenhuma vai para "Sem equipe". */
+function agruparPorEquipe(pessoas: Resumo[], devs: Dev[] | null): { nome: string; devs: Resumo[] }[] {
+  if (!pessoas.length) return [];
+  if (!devs) return [{ nome: '', devs: [...pessoas].sort(porNome) }];
+  const grupos = new Map<string, Resumo[]>();
+  const por = (g: string, p: Resumo) => grupos.set(g, [...(grupos.get(g) ?? []), p]);
+  for (const p of pessoas) {
+    const equipes = devs.find((x) => x.id === p.id)?.equipes ?? [];
+    if (!devs.some((x) => x.id === p.id)) por('Fora das equipes ativas', p);
+    else if (!equipes.length) por('Sem equipe', p);
+    else equipes.forEach((e) => por(e.nome, p));
+  }
+  const fim = ['Sem equipe', 'Fora das equipes ativas'];
+  return [...grupos].map(([nome, l]) => ({ nome, devs: l.sort(porNome) }))
+    .sort((a, b) => Number(fim.includes(a.nome)) - Number(fim.includes(b.nome)) || a.nome.localeCompare(b.nome, 'pt-BR'));
+}
+
+const porNome = (a: Resumo, b: Resumo) => a.nome.localeCompare(b.nome, 'pt-BR');

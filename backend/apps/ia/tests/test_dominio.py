@@ -1,4 +1,6 @@
 """Testes da camada de domínio (sem banco)."""
+import time
+
 from django.test import SimpleTestCase
 
 from apps.ia.domain.anonimizacao import anonimizar, restaurar
@@ -42,6 +44,22 @@ class AnonimizacaoTests(SimpleTestCase):
     def test_nome_de_uma_palavra_so_com_maiuscula_e_composto_com_espacos(self):
         r = anonimizar('a equipe chamou Equipe e MARIANA   souza', ['Equipe', 'Mariana Souza'])
         self.assertEqual(r.dados, 'a equipe chamou [PESSOA_2] e [PESSOA_1]')
+
+    def test_email_valido_continua_reconhecido(self):
+        for email in ('ana@exemplo.com', 'a.b+c@sub.exemplo.com.br', 'nome-sobrenome_1@empresa-x.com.br'):
+            with self.subTest(email=email):
+                self.assertEqual(anonimizar(f'Contato: {email}, por favor.').dados, 'Contato: [EMAIL_1], por favor.')
+        self.assertEqual(anonimizar('x@y').dados, 'x@y')  # sem domínio com ponto: igual à versão anterior
+
+    def test_email_regex_nao_explode_com_texto_sem_separador(self):
+        """Regressão: a versão sem limites levava de 2 a 3 s nestes textos, com o GIL preso (20 mil caracteres).
+
+        O teto é folgado para não falhar em máquina lenta; medido abaixo de 1 ms.
+        """
+        for texto in ('a' * 20000, 'a.' * 10000, '1' * 20000):
+            inicio = time.perf_counter()
+            self.assertEqual(anonimizar(texto).dados, texto)
+            self.assertLess(time.perf_counter() - inicio, 0.5)
 
     def test_restaura_marcadores_no_resultado(self):
         r = anonimizar({'t': 'Contato: ana@x.com e Carlos Dias'}, ['Carlos Dias'])

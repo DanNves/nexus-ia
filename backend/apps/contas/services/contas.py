@@ -47,6 +47,11 @@ def eh_equipe(usuario) -> bool:
     return bool(getattr(usuario, 'is_authenticated', False)) and getattr(usuario, 'perfil', None) == Perfil.EQUIPE
 
 
+def eh_administrador(usuario) -> bool:
+    """Administrador é da equipe, ativo e tem is_staff: is_staff sozinho não basta."""
+    return eh_equipe(usuario) and usuario.is_active and usuario.is_staff
+
+
 def nomes_cadastrados() -> list[str]:
     """Nomes das pessoas cadastradas, usados pela IA para anonimizar textos antes do envio (CLAUDE.md §19)."""
     return list(Usuario.objects.exclude(nome='').values_list('nome', flat=True).distinct())

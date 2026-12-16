@@ -1,0 +1,96 @@
+<div class="aba-topo">
+  <p class="mudo">Cada equipe tem pelo menos um líder e os devs que trabalham com ele. O líder vincula os devs às demandas. Uma equipe nunca é apagada: desativada, ela sai das escolhas e continua no histórico.</p>
+  <button type="button" class="btn btn-primario" (click)="abrirNova()"><nx-icon name="plus" [size]="16" /> Nova equipe</button>
+</div>
+
+@if (erroCarga()) {
+  <nx-vazio icone="alert" titulo="Não foi possível carregar as equipes" [texto]="erroCarga()">
+    <button type="button" class="btn btn-primario" (click)="carregar()"><nx-icon name="refresh" [size]="16" /> Tentar de novo</button>
+  </nx-vazio>
+} @else if (equipes(); as todas) {
+  @if (todas.length) {
+    <div class="barra-ferramentas">
+      <label class="campo-icone campo-busca">
+        <nx-icon name="search" [size]="16" />
+        <input type="search" [ngModel]="busca()" (ngModelChange)="busca.set($event)" placeholder="Buscar por equipe ou pessoa" aria-label="Buscar equipe" />
+      </label>
+      <div class="filtros" role="group" aria-label="Filtrar equipes">
+        @for (f of FILTROS; track f.id) {
+          <button type="button" class="filtro" [class.ativo]="filtro() === f.id" [attr.aria-pressed]="filtro() === f.id" (click)="filtro.set(f.id)">{{ f.rotulo }} <span class="mudo">{{ contagem(f.id) }}</span></button>
+        }
+      </div>
+    </div>
+
+    @if (filtradas().length) {
+      <div class="tabela-wrap">
+        <table class="tabela">
+          <thead>
+            <tr><th>Equipe</th><th>Líderes</th><th class="col-opc">Devs</th><th><span class="sr-only">Ações</span></th></tr>
+          </thead>
+          <tbody>
+            @for (e of filtradas(); track e.id) {
+              <tr class="linha-link" [class.inativo]="!e.ativa" (click)="abrirEdicao(e)">
+                <td>
+                  <strong class="tabela-titulo">{{ e.nome }} @if (!e.ativa) { <nx-badge>Desativada</nx-badge> }</strong>
+                  <span class="mudo">{{ e.descricao || 'Sem descrição' }}</span>
+                </td>
+                <td class="nomes">{{ nomes(e.lideres) }}</td>
+                <td class="col-opc" [class.nomes-vazio]="!e.devs.length" [class.nomes]="e.devs.length">{{ e.devs.length ? nomes(e.devs) : 'Nenhum dev' }}</td>
+                <td class="col-acao"><button type="button" class="btn btn-secundario btn-p" (click)="$event.stopPropagation(); abrirEdicao(e)">Editar</button></td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    } @else {
+      <nx-vazio icone="users" titulo="Nenhuma equipe aqui" texto="Mude a busca ou o filtro." />
+    }
+  } @else {
+    <nx-vazio icone="users" titulo="Nenhuma equipe cadastrada" texto="Cadastre a primeira equipe com o líder e os devs. Antes, marque a função de cada pessoa na aba Usuários.">
+      <button type="button" class="btn btn-primario" (click)="abrirNova()"><nx-icon name="plus" [size]="16" /> Nova equipe</button>
+    </nx-vazio>
+  }
+} @else {
+  <div class="carregando" aria-busy="true"><span></span><span></span><span></span></div>
+}
+
+<nx-dialog [titulo]="editando() ? editando()!.nome : 'Nova equipe'" [aberto]="aberto()" (fechou)="fechar()">
+  @if (editando(); as e) {
+    <p class="mudo usuario-sub">
+      {{ e.ativa ? 'Ativa' : 'Desativada' }} · cadastrada {{ relativo(e.criadaEm) }}
+    </p>
+  }
+  <form class="form" (ngSubmit)="salvar()" novalidate autocomplete="off">
+    <label class="campo"><span>Nome</span>
+      <input class="input" name="nome" [(ngModel)]="form.nome" (ngModelChange)="limparErro('nome')" maxlength="120" placeholder="ex.: Desenvolvimento web" [class.invalido]="erros()['nome']" />
+      <nx-erro-campo [mensagens]="erros()['nome']" />
+    </label>
+    <label class="campo"><span>Descrição <span class="mudo">(opcional)</span></span>
+      <textarea class="input" rows="2" name="descricao" [(ngModel)]="form.descricao" (ngModelChange)="limparErro('descricao')" maxlength="500" placeholder="O que esta equipe costuma fazer"></textarea>
+      <nx-erro-campo [mensagens]="erros()['descricao']" />
+    </label>
+
+    <div>
+      <nx-multisselecao rotulo="Líderes" [opcoes]="opcoesLideres()" [(selecionados)]="lideresSel" (selecionadosChange)="limparErro('lideres')" [invalido]="!!erros()['lideres']"
+        vazio="Ninguém tem a função Líder. Defina na aba Usuários." ajuda="Pelo menos 1. Só pessoas da equipe com a função Líder." />
+      <nx-erro-campo [mensagens]="erros()['lideres']" />
+    </div>
+    <div>
+      <nx-multisselecao rotulo="Devs" [opcoes]="opcoesDevs()" [(selecionados)]="devsSel" (selecionadosChange)="limparErro('devs')" [invalido]="!!erros()['devs']"
+        vazio="Ninguém tem a função Dev. Defina na aba Usuários." ajuda="Opcional. Só pessoas da equipe com a função Dev; uma pessoa pode estar em várias equipes." />
+      <nx-erro-campo [mensagens]="erros()['devs']" />
+    </div>
+
+    <div class="form-acoes">
+      @if (editando(); as e) {
+        @if (e.ativa) {
+          <button type="button" class="btn btn-secundario acao-esquerda" [disabled]="salvando()" (click)="alternarAtiva(e)">Desativar equipe</button>
+        } @else {
+          <button type="button" class="btn btn-secundario acao-esquerda" [disabled]="salvando()" (click)="reativarComAjustes()">Salvar e reativar</button>
+        }
+      }
+      <button type="button" class="btn btn-secundario" (click)="fechar()">Cancelar</button>
+      <button type="submit" class="btn btn-primario" [disabled]="salvando()">{{ salvando() ? 'Salvando…' : editando() ? 'Salvar' : 'Cadastrar' }}</button>
+    </div>
+  </form>
+</nx-dialog>

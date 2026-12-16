@@ -77,6 +77,21 @@ export interface RespostaEntrevista {
   origem?: OrigemPergunta;
 }
 
+/**
+ * Tema que o texto da demanda já respondeu: a pergunta não é feita e os sinais contam no cenário.
+ * IA e SIMULADOR = lido pelo provedor (citação conferida no backend); REGRA = lido por regra fixa quando a IA não está
+ * disponível (`identificarNoTexto`). O solicitante vê o item e pode corrigir; aí a pergunta do tema volta.
+ */
+export interface ItemEsclarecido {
+  /** Id da pergunta do roteiro padrão (usuarios, onde, internet...). Espelha TEMAS de apps/cenario/domain/sinais.py. */
+  tema: string;
+  entendimento: string;
+  trecho: string;
+  sinais: string[];
+  origem: 'IA' | 'SIMULADOR' | 'REGRA';
+  modelo?: string;
+}
+
 /** Uma rodada de perguntas: gerada pela IA (até 5) ou servida pelo roteiro padrão quando a IA não está disponível. */
 export interface RodadaEntrevista {
   numero: number;
@@ -91,6 +106,12 @@ export interface RodadaEntrevista {
   lacunas?: string[];
   /** ROTEIRO: por que a IA não foi usada nesta rodada (linguagem simples). */
   motivo?: string;
+  /** Temas que esta rodada reconheceu no texto da demanda. */
+  esclarecido?: ItemEsclarecido[];
+  /** A IA indicou que o texto não descreve uma necessidade de software: a entrevista não segue até ele ser descrito. */
+  foraDoEscopo?: boolean;
+  /** Temas que a IA deu por resolvidos, o backend recusou e nenhuma pergunta cobre: a pergunta do roteiro é feita antes de concluir. */
+  temasAbertos?: string[];
 }
 
 export interface EstadoEntrevista {
@@ -99,6 +120,16 @@ export interface EstadoEntrevista {
   rodadaMaxima: number;
   /** Preenchido quando a IA não pode mais ser usada nesta demanda (rodadas esgotadas ou cota do registro): motivo. */
   semIa?: string;
+  /** O que vale agora: um item por tema, sem os corrigidos pelo solicitante nem os que ele respondeu. */
+  esclarecidos?: ItemEsclarecido[];
+  /** Temas que o solicitante corrigiu: não voltam a ser dados por entendidos e a pergunta do tema é feita. */
+  temasReabertos?: string[];
+  /**
+   * O solicitante clicou em "Está correto" na lista de entendidos (decisão do autor, 2026-11-06). Sem nenhuma resposta,
+   * `POST /cenario/gerar` exige isto. Some quando a lista muda (corrigir, nova leitura).
+   */
+  entendidoConfirmadoEm?: string;
+  entendidoConfirmadoPor?: string;
 }
 
 export interface CenarioPontuado {
@@ -108,11 +139,22 @@ export interface CenarioPontuado {
   motivos: string[];
 }
 
-export interface Cenario {
+/** Decisão da equipe sobre cenário ou protótipo (CLAUDE.md §5.7 item 4, §6). */
+export interface DecisaoArtefato {
+  decididoPor?: string;
+  decididoEm?: string;
+  motivoRejeicao?: string;
+  /** Rejeições anteriores (a mais antiga primeiro), preservadas ao propor de novo. Só a equipe recebe. */
+  rejeicoes?: { motivo: string; decididoPor: string; decididoEm: string; tipo?: TipoCenario; versao?: number }[];
+}
+
+export interface Cenario extends DecisaoArtefato {
   estado: EstadoArtefato;
   recomendado: TipoCenario;
   ranking: CenarioPontuado[];
   geradoEm: string;
+  /** O tipo foi escolhido por uma pessoa ("Prefiro este" ou proposta da equipe), não pela pontuação. */
+  escolhaManual?: boolean;
 }
 
 export interface TelaPrototipo {
@@ -121,8 +163,10 @@ export interface TelaPrototipo {
   html: string;
 }
 
-export interface Prototipo {
+export interface Prototipo extends DecisaoArtefato {
   estado: EstadoArtefato;
+  /** Versão do protótipo (1 na primeira geração). */
+  versao?: number;
   telas: TelaPrototipo[];
   geradoEm: string;
 }
@@ -178,7 +222,14 @@ export interface Demanda {
   prototipo?: Prototipo;
   solicitacao?: Solicitacao;
   requisitos: Requisito[];
+  /** Desenvolvedores vinculados (administrador ou líder vincula, depois da solicitação). */
+  devs?: Resumo[];
   historico: ItemHistorico[];
+  /**
+   * Calculado pelo servidor a cada resposta (não é gravado): o relatório é "Documento de requisitos" (`documento`) ou
+   * "Resumo da demanda", e o que falta. Texto público, igual para equipe e solicitante.
+   */
+  relatorio?: { documento: boolean; faltam: string[] };
 }
 
 export interface ProximaPergunta {
@@ -192,6 +243,8 @@ export interface ProximaPergunta {
   roteiro?: string;
   /** Resumo da última rodada gerada (IA ou simulador), com a origem para o rótulo. */
   resumo?: { texto: string; origem: OrigemPergunta; modelo?: string };
+  /** O texto não descreve uma necessidade de software: peça a descrição (POST /entrevista/necessidade). */
+  foraDoEscopo?: boolean;
 }
 
 /** POST /demandas/:id/entrevista/rodada: ou um job de IA para acompanhar, ou a próxima pergunta já pronta (roteiro). */
@@ -416,11 +469,35 @@ export interface UsuarioGestao {
   email: string;
   organizacao: string;
   perfil: Perfil;
+  /** Função na equipe (só perfil EQUIPE): líder vincula devs às demandas; dev é vinculado. Vazio = sem função. */
+  funcao: Funcao;
   admin: boolean;
   ativo: boolean;
   ultimoAcesso: string | null;
   criadoEm: string;
 }
+
+export type Funcao = '' | 'LIDER' | 'DEV';
+
+/** Pessoa resumida nas listas de equipe, devs e demanda. */
+export interface Resumo { id: string; nome: string }
+
+/** Equipe (rota real no Django). Nunca é apagada: é desativada. */
+export interface Equipe {
+  id: string;
+  nome: string;
+  descricao: string;
+  ativa: boolean;
+  lideres: Resumo[];
+  devs: Resumo[];
+  criadaEm: string;
+}
+
+/** GET /devs: ativos com função DEV e as equipes ATIVAS de cada um. */
+export interface Dev { id: string; nome: string; equipes: Resumo[] }
+
+/** Metodologia (rota real no Django). Nunca é apagada: é desativada. */
+export interface Metodologia { id: string; nome: string; descricao: string; ativa: boolean }
 
 export interface ErroApi {
   mensagem: string;

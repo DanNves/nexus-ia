@@ -52,7 +52,7 @@ class FalhaGeracao(Exception):
 
 @dataclass(frozen=True)
 class Geracao:
-    dados: dict              # final: restaurado e pós-processado (o que vai para o job)
+    dados: dict              # final: restaurado, pós-processado e mascarado (o que vai para o job)
     resultado: ResultadoGeracao
     tentativas: int
     substituicoes: int
@@ -106,7 +106,7 @@ def gerar(tarefa: Tarefa, entrada: dict, *, job: Job | None = None, provedor: LL
         _registrar(job, provedor, modelo, prompt, parametros, anonimo.substituicoes, resultado, t0)
         avancar(3)
         restaurado = restaurar(resultado.dados, anonimo.mapa)
-        dados = tarefa.pos_processar(entrada, restaurado)
+        dados = tarefa.mascarar_pessoais(tarefa.pos_processar(entrada, restaurado), anonimo.mapa.values())
         return Geracao(dados=dados, resultado=resultado, tentativas=tentativas, substituicoes=anonimo.substituicoes,
                        dados_brutos=restaurado)
 

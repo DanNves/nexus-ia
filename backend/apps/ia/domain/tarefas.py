@@ -25,7 +25,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from apps.ia.domain.entrevista import ajustar_entrevista
+from apps.ia.domain.entrevista import ajustar_entrevista, mascarar_esclarecidos
 
 # Fases da execução, na ordem: (preparar contexto, anonimizar, gerar, conferir). Percentual de cada uma.
 PERCENTUAL_FASES = (10, 25, 40, 90)
@@ -59,6 +59,16 @@ class Tarefa:
             return _ajustar_sugestao(entrada, dados)
         if self.chave == 'entrevista':
             return ajustar_entrevista(entrada, dados)
+        return dados
+
+    def mascarar_pessoais(self, dados: dict, valores) -> dict:
+        """Esconde dados pessoais do que a tarefa CITA do texto do cliente; roda depois de `pos_processar`.
+
+        `valores`: os originais trocados na anonimização. A restauração devolve esses dados de propósito, porque o
+        conteúdo gerado fala do cliente; citação é diferente: é impressa como trecho e pode sair em relatório.
+        """
+        if self.chave == 'entrevista':
+            return mascarar_esclarecidos(dados, valores)
         return dados
 
 
@@ -110,8 +120,10 @@ TAREFAS: dict[str, Tarefa] = {
             timeout_segundos=15,
             # Estimativa pelo esquema v1: 5 perguntas × (enunciado ~40 + ajuda ~50 + 5 opções × ~40 tokens) ≈ 1500,
             # + resumo/lacunas ≈ 200. 2500 dá folga de ~1,5× sobre esse teto; medido na avaliação real (claude/ia.md).
+            # + jaEsclarecido (v4): 9 temas × (entendimento 120 + trecho 160 caracteres) ≈ 700. 3200 mantém a folga.
+            # + foraDoEscopo e respostasForaDoEscopo (v7): 10 ids × ~15 tokens + booleano ≈ 170. 3400 mantém a folga.
             # Raciocínio global (low): `minimal` é proibido enquanto o 3.8-flash estiver na cadeia.
-            max_tokens_saida=2500,
+            max_tokens_saida=3400,
             reutilizar_resultado=True,
         ),
     )

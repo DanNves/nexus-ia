@@ -30,6 +30,11 @@
       <input type="search" [ngModel]="busca()" (ngModelChange)="busca.set($event)" [placeholder]="abaAtual() === 'demandas' ? 'Buscar demanda' : 'Buscar atividade'" aria-label="Buscar" />
     </label>
     @if (abaAtual() === 'demandas') {
+      @if (mostrarVinculadas()) {
+        <button type="button" class="filtro filtro-meu" [class.ativo]="soVinculadas()" [attr.aria-pressed]="soVinculadas()" (click)="alternarVinculadas()" data-tour="vinculadas">
+          <nx-icon name="user" [size]="14" /> Vinculadas a mim
+        </button>
+      }
       <div class="filtros" role="group" aria-label="Filtrar por situação">
         @for (f of FILTROS; track f.id) {
           <button type="button" class="filtro" [class.ativo]="filtro() === f.id" (click)="filtro.set(f.id)">
@@ -78,6 +83,14 @@
             </tbody>
           </table>
         </div>
+      } @else if (erroCarga()) {
+        <nx-vazio icone="alert" titulo="Não foi possível carregar as demandas" [texto]="erroCarga()">
+          <button type="button" class="btn btn-primario" (click)="carregar()"><nx-icon name="refresh" [size]="16" /> Tentar de novo</button>
+        </nx-vazio>
+      } @else if (soVinculadas()) {
+        <nx-vazio icone="user" titulo="Nenhuma demanda vinculada a você" [texto]="sessao.ehLider() ? 'Aparecem aqui as demandas com devs das equipes que você lidera.' : 'Aparecem aqui as demandas em que um líder vinculou você.'">
+          <button type="button" class="btn btn-secundario" (click)="alternarVinculadas()">Ver todas as demandas</button>
+        </nx-vazio>
       } @else {
         <nx-vazio icone="demand" titulo="Nenhuma demanda encontrada" [texto]="sessao.ehEquipe() ? 'Mude a busca ou o filtro.' : 'Mude o filtro ou crie uma nova demanda.'">
           @if (!sessao.ehEquipe()) { <a routerLink="/demandas/nova" class="btn btn-primario">Nova demanda</a> }
